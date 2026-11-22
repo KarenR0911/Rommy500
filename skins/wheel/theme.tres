@@ -1,0 +1,7 @@
+[gd_resource type="Theme" format=3 uid="uid://cwqvxwyiss2i5"]
+
+[ext_resource type="FontFile" uid="uid://cx2i36j2edygd" path="res://skins/wheel/fonts/Acuim-Bold.otf" id="1_e44sm"]
+
+[resource]
+default_font = ExtResource("1_e44sm")
+default_font_size = 24
