@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rommy500.local/shared/protocol/messages.schema.json",
+  "title": "Rommy 500 Protocol v1 Envelope",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "type", "id", "seq", "room", "payload"],
+  "properties": {
+    "v": {
+      "const": 1,
+      "description": "Versión de protocolo obligatoria (v1)."
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "HELLO",
+        "AUTH",
+        "LIST_ROOMS",
+        "CREATE_ROOM",
+        "JOIN_ROOM",
+        "LEAVE_ROOM",
+        "SET_READY",
+        "START_MATCH",
+        "CMD_DRAW",
+        "CMD_TAKE_DISCARD",
+        "CMD_MELD",
+        "CMD_EXTEND",
+        "CMD_REPLACE_JOKER",
+        "CMD_DISCARD",
+        "CMD_PASS",
+        "REQUEST_SNAPSHOT",
+        "PING",
+        "PONG",
+        "WELCOME",
+        "ROOM_LIST",
+        "ROOM_STATE",
+        "MATCH_STARTED",
+        "STATE_SNAPSHOT",
+        "STATE_PATCH",
+        "COMMAND_REJECTED",
+        "PLAYER_JOINED",
+        "PLAYER_LEFT",
+        "TURN_CHANGED",
+        "ROUND_ENDED",
+        "MATCH_ENDED",
+        "ERROR"
+      ]
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "room": {
+      "type": ["string", "null"]
+    },
+    "payload": {
+      "type": "object"
+    }
+  }
+}

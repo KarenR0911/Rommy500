@@ -1,0 +1,29 @@
+{
+  "protocol_and_lobby": {
+    "ROOM_NOT_FOUND": "Código de sala inexistente.",
+    "ROOM_FULL": "La sala alcanzó su capacidad máxima de jugadores.",
+    "WRONG_PASSWORD": "Contraseña de sala incorrecta.",
+    "SESSION_EXPIRED": "Token de sesión inválido o vencido.",
+    "VERSION_MISMATCH": "Versión de protocolo cliente/servidor incompatible.",
+    "RATE_LIMITED": "Demasiados comandos por segundo.",
+    "PAYLOAD_TOO_LARGE": "El mensaje excede el límite máximo de 64 KB.",
+    "INVALID_FORMAT": "Formato inválido; solo se admite JSON UTF-8 con objeto raíz.",
+    "SCHEMA_VIOLATION": "El mensaje no cumple con el esquema Envelope v1.",
+    "INVALID_PAYLOAD": "Los parámetros del payload son inválidos.",
+    "NOT_AUTHENTICATED": "Debe iniciar sesión con HELLO o AUTH antes de ejecutar este comando.",
+    "NOT_IN_ROOM": "El jugador no pertenece actualmente a la sala indicada.",
+    "NOT_HOST": "Solo el anfitrión de la sala puede ejecutar esta acción.",
+    "MATCH_NOT_READY": "Se requieren al menos 2 jugadores y todos deben estar listos para iniciar.",
+    "ROOM_ALREADY_STARTED": "La partida de esta sala ya comenzó."
+  },
+  "domain_rules": {
+    "NOT_YOUR_TURN": "El jugador no es el actual.",
+    "INVALID_PHASE": "El comando no corresponde a la fase actual del turno.",
+    "INVALID_MELD": "Trío o seguidilla inválida.",
+    "INCOMPLETE_REQUIREMENT": "Falta parte del patrón de la ronda.",
+    "DUPLICATE_TRIO_VALUE": "Dos tríos del mismo valor en R3/R4.",
+    "NOT_DOWN": "Intenta extender sin haberse bajado.",
+    "CANNOT_DISCARD_TAKEN": "Intenta devolver la carta recién tomada del descarte.",
+    "CARD_NOT_IN_HAND": "La carta no pertenece al jugador."
+  }
+}
