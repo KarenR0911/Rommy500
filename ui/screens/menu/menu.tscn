@@ -1,0 +1,145 @@
+[gd_scene format=3 uid="uid://8k8igysqamjj"]
+
+[ext_resource type="Script" uid="uid://b2am1pkh1l8lk" path="res://ui/screens/menu/menu_screen.gd" id="1_wghbk"]
+[ext_resource type="PackedScene" path="res://ui/components/game_button.tscn" id="2_gbtn"]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_modal"]
+content_margin_left = 24.0
+content_margin_top = 20.0
+content_margin_right = 24.0
+content_margin_bottom = 20.0
+bg_color = Color(0.08, 0.06, 0.05, 0.97)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.55, 0.42, 0.18, 0.9)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+
+[node name="MenuScreen" type="Control" unique_id=345240604]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_wghbk")
+
+[node name="Bg" type="TextureRect" parent="." unique_id=851757042]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+expand_mode = 1
+stretch_mode = 6
+
+[node name="Logo" type="TextureRect" parent="." unique_id=572597060]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(400, 180)
+custom_maximum_size = Vector2(400, 180)
+layout_mode = 1
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -200.0
+offset_top = 40.0
+offset_right = 200.0
+offset_bottom = 220.0
+grow_horizontal = 2
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Centro" type="CenterContainer" parent="." unique_id=721394454]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="PanelBotones" type="VBoxContainer" parent="Centro" unique_id=771589639]
+custom_minimum_size = Vector2(300, 0)
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="BtnJugar" parent="Centro/PanelBotones" unique_id=754079957 instance=ExtResource("2_gbtn")]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="BtnReglas" parent="Centro/PanelBotones" unique_id=708148048 instance=ExtResource("2_gbtn")]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="BtnSalir" parent="Centro/PanelBotones" unique_id=1426570053 instance=ExtResource("2_gbtn")]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="FondoModal" type="ColorRect" parent="." unique_id=391182044]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0, 0, 0, 0.65)
+
+[node name="ModalReglas" type="PanelContainer" parent="." unique_id=1524885239]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(560, 400)
+custom_maximum_size = Vector2(560, 400)
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -280.0
+offset_top = -200.0
+offset_right = 280.0
+offset_bottom = 200.0
+grow_horizontal = 2
+grow_vertical = 2
+tooltip_text = "Forma tríos y seguidillas. Gana quien llegue a 500 puntos."
+theme_override_styles/panel = SubResource("StyleBoxFlat_modal")
+
+[node name="Caja" type="VBoxContainer" parent="ModalReglas" unique_id=902693966]
+layout_mode = 2
+theme_override_constants/separation = 16
+alignment = 1
+
+[node name="titulo" type="Label" parent="ModalReglas/Caja" unique_id=362581221]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "CÓMO JUGAR"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="texto" type="Label" parent="ModalReglas/Caja" unique_id=2095774680]
+custom_minimum_size = Vector2(0, 190)
+layout_mode = 2
+text = "Formá un trío de 3 cartas del mismo valor
+y una seguidilla de 4 cartas consecutivas del mismo palo.
+Máximo 1 joker por jugada.
+
+Puntaje: 2 a 9 = 5; 10, J, Q, K = 10; As = 15; Joker = 25.
+Al llegar a 500 puntos quedás eliminado."
+horizontal_alignment = 1
+vertical_alignment = 1
+autowrap_mode = 3
+
+[node name="BtnCerrar" type="Button" parent="ModalReglas/Caja" unique_id=1782829124]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(180, 44)
+layout_mode = 2
+size_flags_horizontal = 4
+text = "CERRAR"
