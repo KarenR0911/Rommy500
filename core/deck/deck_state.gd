@@ -1,97 +1,127 @@
 class_name DeckState
 extends RefCounted
-## RESUMEN: Administra el estado del mazo de robo y del pozo de descarte
-## durante una ronda (robar, descartar, consultar carta superior y reciclar).
+## core/deck/deck_state.gd
+## RESUMEN: Administra el mazo de robo y el pozo de descarte durante una ronda
+## (robar, descartar, consultar la carta superior y reciclar). Barajado reproducible
+## con semilla. Dato puro: solo guarda CardInstance, no conoce UI ni red.
 
-# Cartas disponibles para robar
-var draw_pile: Array = []
-
-# Cartas en el pozo de descarte
-var discard_pile: Array = []
-
-# Semilla utilizada para barajar y reciclar de forma reproducible.
-var seed: int = 0
-
-func _init(p_draw_pile: Array = [], p_discard_pile: Array = [], p_seed: int = 0) -> void:
-	draw_pile = p_draw_pile.duplicate()
-	discard_pile = p_discard_pile.duplicate()
-	seed = p_seed
+## Cartas para robar. La carta superior es la ÚLTIMA del arreglo.
+var draw_pile: Array[CardInstance] = []
+## Pozo de descarte. La carta superior es la ÚLTIMA del arreglo.
+var discard_pile: Array[CardInstance] = []
+## Semilla actual para barajar y reciclar de forma reproducible.
+var rng_seed: int = 0
 
 
-## Devuelve la cantidad de cartas restantes en el mazo de robo.
+func _init(
+	p_draw_pile: Array[CardInstance] = [],
+	p_discard_pile: Array[CardInstance] = [],
+	p_seed: int = 0
+) -> void:
+	draw_pile.assign(p_draw_pile)
+	discard_pile.assign(p_discard_pile)
+	rng_seed = p_seed
+
+
+## Cantidad de cartas restantes en el mazo de robo.
 func draw_count() -> int:
 	return draw_pile.size()
 
 
-## Devuelve la cantidad de cartas en el pozo de descarte.
+## Cantidad de cartas en el pozo de descarte.
 func discard_count() -> int:
 	return discard_pile.size()
 
 
-## Indica si el mazo de robo está vacío.
-func is_draw_empty() -> bool:
+## True si el mazo de robo está vacío.
+func is_empty() -> bool:
 	return draw_pile.is_empty()
 
 
-## Devuelve la carta superior del descarte sin quitarla, o `null` si está vacío.
-func top_discard() -> Variant:
+## Carta superior del descarte sin quitarla, o null si está vacío.
+func peek_discard() -> CardInstance:
 	if discard_pile.is_empty():
 		return null
 	return discard_pile[discard_pile.size() - 1]
 
 
-## Baraja `draw_pile` usando `seed` (o una semilla nueva si se especifica).
-func shuffle_draw(custom_seed: int = -1) -> void:
-	if custom_seed >= 0:
-		seed = custom_seed
+## Baraja draw_pile con la semilla (Fisher-Yates). Si p_seed >= 0 la reemplaza.
+func shuffle(p_seed: int = -1) -> void:
+	if p_seed >= 0:
+		rng_seed = p_seed
 
 	var rng := RandomNumberGenerator.new()
-	rng.seed = seed
+	rng.seed = rng_seed
 
 	for i in range(draw_pile.size() - 1, 0, -1):
-		var j: int = rng.randi_range(0, i)
-		var temp: Variant = draw_pile[i]
+		var j := rng.randi_range(0, i)
+		var temp := draw_pile[i]
 		draw_pile[i] = draw_pile[j]
 		draw_pile[j] = temp
 
 
-## Roba una carta del mazo. Si está vacío, intenta reciclar el descarte antes.
-## Devuelve `null` si no quedan cartas disponibles.
-func draw() -> Variant:
-	if draw_pile.is_empty():
-		if not recycle_discard_into_draw():
-			return null
+## Roba la carta superior. Si el mazo está vacío intenta reciclar el descarte.
+## Devuelve null si no quedan cartas. Quien la recibe debe hacer move_to(ZONE_HAND, id).
+func draw() -> CardInstance:
+	if draw_pile.is_empty() and not recycle_discard():
+		return null
 	return draw_pile.pop_back()
 
 
-## Coloca una carta arriba del pozo de descarte.
-func place_discard(card: Variant) -> void:
+## Coloca una carta arriba del pozo de descarte y la marca en esa zona.
+func place_discard(card: CardInstance) -> void:
 	if card == null:
 		return
+	card.move_to(CardInstance.ZONE_DISCARD)
 	discard_pile.append(card)
 
 
-## Retira y devuelve la carta superior del descarte, o `null` si está vacío.
-func take_discard() -> Variant:
+## Retira y devuelve la carta superior del descarte, o null si está vacío.
+## Quien la recibe debe hacer move_to con su nueva zona.
+func take_discard() -> CardInstance:
 	if discard_pile.is_empty():
 		return null
 	return discard_pile.pop_back()
 
 
-## Recicla las cartas del descarte hacia el mazo de robo dejando la carta superior.
-## Devuelve `true` si se reciclaron cartas, o `false` si no había suficientes.
-func recycle_discard_into_draw() -> bool:
+## Pasa el descarte al mazo de robo dejando la carta superior, y baraja con semilla + 1.
+## Devuelve false si no había cartas suficientes para reciclar.
+func recycle_discard() -> bool:
 	if discard_pile.size() <= 1:
 		return false
 
-	# Mantiene la carta superior actual del descarte en su lugar.
-	var top_card: Variant = discard_pile.pop_back()
+	var top_card: CardInstance = discard_pile.pop_back()
+	for card in discard_pile:
+		card.move_to(CardInstance.ZONE_DECK)
+	draw_pile.append_array(discard_pile)
+	discard_pile.clear()
+	discard_pile.append(top_card)
 
-	# Pasa el resto de cartas descartadas al mazo de robo.
-	draw_pile = discard_pile.duplicate()
-	discard_pile = [top_card]
-
-	# Actualiza la semilla para que el nuevo mazo tenga un orden distinto.
-	seed += 1
-	shuffle_draw(seed)
+	rng_seed += 1
+	shuffle()
 	return true
+
+
+## Serializa para red y guardado (cada carta con su to_dict).
+func to_dict() -> Dictionary:
+	var draw_data: Array = []
+	for card in draw_pile:
+		draw_data.append(card.to_dict())
+	var discard_data: Array = []
+	for card in discard_pile:
+		discard_data.append(card.to_dict())
+	return {
+		"draw_pile": draw_data,
+		"discard_pile": discard_data,
+		"seed": rng_seed,
+	}
+
+
+## Reconstruye el estado; el catálogo resuelve la definición de cada carta.
+static func from_dict(data: Dictionary, catalog: CardCatalog) -> DeckState:
+	var deck := DeckState.new([], [], int(data.get("seed", 0)))
+	for entry in data.get("draw_pile", []):
+		deck.draw_pile.append(CardInstance.from_dict(entry, catalog))
+	for entry in data.get("discard_pile", []):
+		deck.discard_pile.append(CardInstance.from_dict(entry, catalog))
+	return deck
