@@ -1,32 +1,26 @@
-"""Gestor concurrente de salas en memoria RAM (Lobby multijugador).
+"""Administración concurrente de salas en memoria RAM (Lobby multijugador).
 
 Ubicación: server/rommy/app/room_manager.py
-Basado en la entrega de ID-0019 (Jose Flores), corregido e integrado con:
-- Capacidad oficial: mínimo 2, máximo 6 jugadores (Rommy500_Arquitectura.html).
-- Llaves oficiales del protocolo v1: name, max_players, password?, skin, room_code.
-- Contraseñas hasheadas con Argon2id (rommy.net.auth) en threadpool asíncrono.
-- Códigos de error estables: ROOM_NOT_FOUND, ROOM_FULL, WRONG_PASSWORD.
-- Operaciones completas del Lobby: CREATE_ROOM, LIST_ROOMS, JOIN_ROOM,
-  LEAVE_ROOM, SET_READY, START_MATCH y limpieza automática de salas vacías.
+Basado en la entrega original de ID-0019 (Jose Flores).
+Cambios estrictamente necesarios aplicados:
+- JUGADORES_MINIMOS corregido de 4 a 2 (estándar 2-6 jugadores).
+- Llaves JSON oficiales: 'room_code', 'name', 'max_players', 'password' (opcional), 'skin'.
+- Contraseña hasheada/verificada con auth.py (Argon2id) devolviendo WRONG_PASSWORD.
+- Saneamiento rechaza nombres vacíos tras limpiar HTML.
+- Agrega operaciones del Lobby faltantes (listar_salas, salir_sala, marcar_listo, iniciar_partida).
 """
 
 from __future__ import annotations
 
 import asyncio
+import random
 import re
-import secrets
 import string
-from typing import Any
+from typing import Any, Dict, List
 
 from rommy.app.game_room import GameRoom, STATUS_WAITING
 from rommy.app.player_session import PlayerSession
-from rommy.config import (
-    MAX_NAME_LENGTH,
-    MAX_PLAYERS_PER_ROOM,
-    MIN_PLAYERS_PER_ROOM,
-    ROOM_CODE_LENGTH,
-    VALID_SKINS,
-)
+from rommy.config import VALID_SKINS
 from rommy.net.auth import hash_password_async, verify_password_async
 from rommy.net.errors import (
     INVALID_PAYLOAD,
@@ -37,222 +31,170 @@ from rommy.net.errors import (
     AuthError,
     RoomError,
 )
-from rommy.persistence.repository import InMemoryRoomRepository
 
-_CODE_ALPHABET = string.ascii_uppercase + string.digits
-_HTML_TAG_RE = re.compile(r"<[^>]*>")
-
-
-def sanitize_name(raw_name: Any, *, field_label: str = "name") -> str:
-    """Elimina etiquetas HTML, recorta espacios y trunca a 20 caracteres (no vacío)."""
-    if not isinstance(raw_name, str):
-        raise RoomError(INVALID_PAYLOAD, f"El campo '{field_label}' debe ser texto.")
-    no_tags = _HTML_TAG_RE.sub("", raw_name)
-    cleaned = no_tags.replace("<", "").replace(">", "").strip()
-    cleaned = cleaned[:MAX_NAME_LENGTH].strip()
-    if not cleaned:
-        raise RoomError(
-            INVALID_PAYLOAD,
-            f"El campo '{field_label}' no puede estar vacío tras sanear HTML.",
-        )
-    return cleaned
+LONGITUD_NOMBRE = 20
+LONGITUD_CODIGO_SALA = 6
+JUGADORES_MINIMOS = 2
+JUGADORES_MAXIMOS = 6
 
 
 class RoomManager:
-    """Administra la creación, consulta, unión, salida y limpieza de salas."""
 
-    def __init__(self, repository: InMemoryRoomRepository | None = None) -> None:
-        self._repo = repository or InMemoryRoomRepository()
-        self._lock = asyncio.Lock()
+    def __init__(self) -> None:
+        self.salas: Dict[str, GameRoom] = {}
+        self._bloqueo = asyncio.Lock()
 
-    def _generate_unique_code(self) -> str:
-        """Genera un código alfanumérico en mayúsculas de exactamente 6 caracteres."""
-        while True:
-            code = "".join(secrets.choice(_CODE_ALPHABET) for _ in range(ROOM_CODE_LENGTH))
-            if not self._repo.exists(code):
-                return code
+    def _generar_codigo(self) -> str:
+        caracteres = string.ascii_uppercase + string.digits
+        codigo = "".join(random.choices(caracteres, k=LONGITUD_CODIGO_SALA))
+        while codigo in self.salas:
+            codigo = "".join(random.choices(caracteres, k=LONGITUD_CODIGO_SALA))
+        return codigo
 
-    def get_room(self, room_code: str) -> GameRoom | None:
-        return self._repo.get(room_code)
+    def _limpieza_nombre(self, nombre: Any) -> str:
+        if not isinstance(nombre, str):
+            raise RoomError(INVALID_PAYLOAD, "El nombre debe ser texto.")
+        no_tags = re.sub(r"<[^>]*>", "", nombre)
+        limpio = no_tags.replace("<", " ").replace(">", " ").strip()
+        limpio = limpio[:LONGITUD_NOMBRE].strip()
+        if not limpio:
+            raise RoomError(INVALID_PAYLOAD, "El nombre no puede estar vacío tras sanear HTML.")
+        return limpio
 
-    def room_count(self) -> int:
-        return self._repo.count()
+    def obtener_sala(self, codigo: str) -> GameRoom | None:
+        return self.salas.get(codigo)
 
-    async def create_room(
-        self,
-        host_session: PlayerSession,
-        payload: dict[str, Any],
-    ) -> GameRoom:
-        """Crea una sala nueva en RAM (CREATE_ROOM) y agrega al anfitrión."""
+    async def crear_sala(self, host_session: PlayerSession, payload: dict) -> GameRoom:
         if "name" not in payload or "max_players" not in payload or "skin" not in payload:
-            raise RoomError(
-                INVALID_PAYLOAD,
-                "CREATE_ROOM requiere las llaves 'name', 'max_players' y 'skin'.",
-            )
+            raise RoomError(INVALID_PAYLOAD, "CREATE_ROOM requiere 'name', 'max_players' y 'skin'.")
 
-        clean_name = sanitize_name(payload["name"], field_label="name")
-        max_players = payload["max_players"]
+        nombre = payload["name"]
+        maximo = payload["max_players"]
+        clave = payload.get("password")
         skin = payload["skin"]
-        raw_password = payload.get("password")
 
-        if (
-            isinstance(max_players, bool)
-            or not isinstance(max_players, int)
-            or not (MIN_PLAYERS_PER_ROOM <= max_players <= MAX_PLAYERS_PER_ROOM)
-        ):
+        nombre_limpio = self._limpieza_nombre(nombre)
+
+        if type(maximo) is not int or not (JUGADORES_MINIMOS <= maximo <= JUGADORES_MAXIMOS):
             raise RoomError(
                 INVALID_PAYLOAD,
-                f"'max_players' debe ser un entero entre {MIN_PLAYERS_PER_ROOM} y {MAX_PLAYERS_PER_ROOM}.",
+                f"'max_players' debe estar entre {JUGADORES_MINIMOS} y {JUGADORES_MAXIMOS}.",
             )
 
         if not isinstance(skin, str) or skin not in VALID_SKINS:
-            raise RoomError(
-                INVALID_PAYLOAD,
-                f"'skin' inválida: debe ser una de {sorted(VALID_SKINS)}.",
-            )
+            raise RoomError(INVALID_PAYLOAD, f"'skin' inválida: {skin!r}.")
 
         password_hash: str | None = None
-        if raw_password is not None and raw_password != "":
-            if not isinstance(raw_password, str):
+        if clave is not None and clave != "":
+            if not isinstance(clave, str):
                 raise RoomError(INVALID_PAYLOAD, "El campo 'password' debe ser texto.")
-            password_hash = await hash_password_async(raw_password)
+            password_hash = await hash_password_async(clave)
 
-        async with self._lock:
-            # Si el host estaba en otra sala previa, salir primero de forma segura
-            if host_session.room_code:
-                prev = self._repo.get(host_session.room_code)
-                if prev is not None:
-                    prev.remove_player(host_session.player_id)
-                    if prev.is_empty():
-                        self._repo.delete(prev.code)
+        async with self._bloqueo:
+            if host_session.room_id and host_session.room_id in self.salas:
+                anterior = self.salas[host_session.room_id]
+                anterior.remove_player(host_session.player_id)
+                if anterior.is_empty():
+                    del self.salas[anterior.code]
 
-            code = self._generate_unique_code()
-            room = GameRoom(
-                code=code,
-                name=clean_name,
-                max_players=max_players,
+            codigo = self._generar_codigo()
+            sala = GameRoom(
+                code=codigo,
+                name=nombre_limpio,
+                max_players=maximo,
                 skin=skin,
                 host_id=host_session.player_id,
                 password_hash=password_hash,
             )
-            room.add_player(host_session)
-            self._repo.save(room)
-            return room
+            sala.add_player(host_session)
+            self.salas[codigo] = sala
+            return sala
 
-    async def join_room(
-        self,
-        session: PlayerSession,
-        payload: dict[str, Any],
-    ) -> GameRoom:
-        """Une un jugador a una sala existente (JOIN_ROOM) validando capacidad y clave."""
-        room_code = payload.get("room_code")
-        raw_password = payload.get("password")
+    async def unirse_sala(self, session: PlayerSession, payload: dict) -> GameRoom:
+        codigo = payload.get("room_code")
+        clave = payload.get("password")
 
-        if not isinstance(room_code, str) or not room_code.strip():
+        if not isinstance(codigo, str) or not codigo.strip():
             raise RoomError(ROOM_NOT_FOUND, "Código de sala inexistente o vacío.")
 
-        normalized_code = room_code.strip().upper()
+        codigo = codigo.strip().upper()
 
-        # 1. Verificación inicial de existencia y obtención del hash sin bloquear el lock durante Argon2
-        async with self._lock:
-            room = self._repo.get(normalized_code)
-            if room is None:
-                raise RoomError(ROOM_NOT_FOUND, f"La sala '{normalized_code}' no existe.")
-            if room.has_player(session.player_id):
-                return room
-            if room.status != STATUS_WAITING:
+        async with self._bloqueo:
+            if codigo not in self.salas:
+                raise RoomError(ROOM_NOT_FOUND, f"La sala '{codigo}' no existe.")
+            sala = self.salas[codigo]
+            if sala.has_player(session.player_id):
+                return sala
+            if sala.status != STATUS_WAITING:
                 raise RoomError(ROOM_ALREADY_STARTED, "La partida de esta sala ya comenzó.")
-            if room.is_full():
-                raise RoomError(ROOM_FULL, f"La sala '{normalized_code}' está llena.")
-            password_hash = room.password_hash
+            if sala.is_full():
+                raise RoomError(ROOM_FULL, f"La sala '{codigo}' está llena.")
+            password_hash = sala.password_hash
 
-        # 2. Verificación criptográfica Argon2id fuera del lock global
         if password_hash is not None:
-            is_valid = await verify_password_async(raw_password, password_hash)
-            if not is_valid:
+            valida = await verify_password_async(clave, password_hash)
+            if not valida:
                 raise AuthError(WRONG_PASSWORD, "Contraseña de sala incorrecta.")
 
-        # 3. Sección crítica atómica: revalidar existencia y capacidad (evita race conditions)
-        async with self._lock:
-            room = self._repo.get(normalized_code)
-            if room is None:
-                raise RoomError(ROOM_NOT_FOUND, f"La sala '{normalized_code}' ya no existe.")
-            if room.has_player(session.player_id):
-                return room
-            if room.status != STATUS_WAITING:
+        async with self._bloqueo:
+            if codigo not in self.salas:
+                raise RoomError(ROOM_NOT_FOUND, f"La sala '{codigo}' ya no existe.")
+            sala = self.salas[codigo]
+            if sala.has_player(session.player_id):
+                return sala
+            if sala.status != STATUS_WAITING:
                 raise RoomError(ROOM_ALREADY_STARTED, "La partida de esta sala ya comenzó.")
-            if room.is_full():
-                raise RoomError(ROOM_FULL, f"La sala '{normalized_code}' alcanzó su límite de jugadores.")
+            if sala.is_full():
+                raise RoomError(ROOM_FULL, f"La sala '{codigo}' está llena.")
 
-            # Si estaba en otra sala, sacarlo primero
-            if session.room_code and session.room_code != normalized_code:
-                old_room = self._repo.get(session.room_code)
-                if old_room is not None:
-                    old_room.remove_player(session.player_id)
-                    if old_room.is_empty():
-                        self._repo.delete(old_room.code)
+            if session.room_id and session.room_id != codigo and session.room_id in self.salas:
+                anterior = self.salas[session.room_id]
+                anterior.remove_player(session.player_id)
+                if anterior.is_empty():
+                    del self.salas[anterior.code]
 
-            room.add_player(session)
-            return room
+            sala.add_player(session)
+            return sala
 
-    async def leave_room(
-        self,
-        session: PlayerSession,
-    ) -> tuple[GameRoom | None, bool]:
-        """Retira a un jugador de su sala actual y elimina la sala si queda vacía."""
-        async with self._lock:
-            if not session.room_code:
-                return None, False
-
-            room = self._repo.get(session.room_code)
-            if room is None:
-                session.room_code = None
+    async def salir_sala(self, session: PlayerSession) -> tuple[GameRoom | None, bool]:
+        async with self._bloqueo:
+            if not session.room_id or session.room_id not in self.salas:
+                session.room_id = None
                 session.seat = None
                 session.ready = False
                 return None, False
 
-            room.remove_player(session.player_id)
-            deleted = False
-            if room.is_empty():
-                self._repo.delete(room.code)
-                deleted = True
-            return room, deleted
+            sala = self.salas[session.room_id]
+            sala.remove_player(session.player_id)
+            eliminada = False
+            if sala.is_empty():
+                del self.salas[sala.code]
+                eliminada = True
+            return sala, eliminada
 
-    async def set_ready(self, session: PlayerSession, ready: bool) -> GameRoom:
-        """Actualiza el estado listo/no listo de un jugador en su sala."""
-        async with self._lock:
-            if not session.room_code:
+    async def marcar_listo(self, session: PlayerSession, ready: bool) -> GameRoom:
+        async with self._bloqueo:
+            if not session.room_id or session.room_id not in self.salas:
                 raise RoomError(ROOM_NOT_FOUND, "El jugador no se encuentra en ninguna sala.")
-            room = self._repo.get(session.room_code)
-            if room is None:
-                raise RoomError(ROOM_NOT_FOUND, "La sala no existe.")
-            room.set_ready(session.player_id, ready)
-            return room
+            sala = self.salas[session.room_id]
+            sala.set_ready(session.player_id, ready)
+            return sala
 
-    async def start_match(self, session: PlayerSession) -> tuple[GameRoom, dict[str, Any]]:
-        """Inicia la partida de la sala (solo host, >= 2 jugadores y todos listos)."""
-        async with self._lock:
-            if not session.room_code:
+    async def iniciar_partida(self, session: PlayerSession) -> tuple[GameRoom, dict[str, Any]]:
+        async with self._bloqueo:
+            if not session.room_id or session.room_id not in self.salas:
                 raise RoomError(ROOM_NOT_FOUND, "El jugador no se encuentra en ninguna sala.")
-            room = self._repo.get(session.room_code)
-            if room is None:
-                raise RoomError(ROOM_NOT_FOUND, "La sala no existe.")
-            match_state = room.start_match(session.player_id)
-            return room, match_state
+            sala = self.salas[session.room_id]
+            match_state = sala.start_match(session.player_id)
+            return sala, match_state
 
-    async def list_rooms(self, page: int = 1, page_size: int = 20) -> list[dict[str, Any]]:
-        """Lista salas abiertas (WAITING) paginadas sin exponer datos sensibles."""
+    async def listar_salas(self, page: int = 1, page_size: int = 20) -> List[Dict[str, Any]]:
         safe_page = max(1, page) if isinstance(page, int) and not isinstance(page, bool) else 1
-        safe_size = max(1, min(50, page_size))
-        async with self._lock:
-            open_rooms = [
-                room.to_summary()
-                for room in self._repo.list_all()
-                if room.status == STATUS_WAITING and not room.is_full()
+        async with self._bloqueo:
+            abiertas = [
+                sala.to_summary()
+                for sala in self.salas.values()
+                if sala.status == STATUS_WAITING and not sala.is_full()
             ]
-        start = (safe_page - 1) * safe_size
-        return open_rooms[start : start + safe_size]
-
-    async def clear(self) -> None:
-        async with self._lock:
-            self._repo.clear()
+        inicio = (safe_page - 1) * page_size
+        return abiertas[inicio : inicio + page_size]

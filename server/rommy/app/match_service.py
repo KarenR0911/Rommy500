@@ -1,27 +1,27 @@
 """Orquestador central del Lobby multijugador y punto de acople para RulesEngine.
 
 Ubicación: server/rommy/app/match_service.py
-Conecta:
-- ws_server.ConnectionPipeline (transporte WebSocket /ws)
-- protocol.Envelope (mensajes v1 validados)
-- player_session.SessionManager (WELCOME, AUTH, gracia 120 s, idempotencia seq)
-- room_manager.RoomManager + game_room.GameRoom (CREATE/LIST/JOIN/LEAVE/READY/START)
-- view_factory.ViewFactory (proyección filtrada en MATCH_STARTED / STATE_SNAPSHOT)
+Conecta los módulos originales de los colaboradores:
+- ws_server.ConnectionPipeline
+- protocol.Envelope
+- player_session (funciones y diccionarios de ID-0020)
+- room_manager.RoomManager (métodos de ID-0019) + game_room.GameRoom
+- view_factory.ViewFactory (ID-0022)
 """
 
 from __future__ import annotations
 
 import asyncio
-import logging
 from typing import TYPE_CHECKING, Any
 
 from fastapi import WebSocket
 
+from rommy.app import player_session
 from rommy.app.game_room import STATUS_IN_GAME
-from rommy.app.player_session import PlayerSession, SessionManager
-from rommy.app.room_manager import RoomManager, sanitize_name
+from rommy.app.player_session import PlayerSession
+from rommy.app.room_manager import RoomManager
 from rommy.app.view_factory import ViewFactory
-from rommy.config import PROTOCOL_VERSION, RECONNECT_GRACE_SECONDS
+from rommy.config import PROTOCOL_VERSION, SESSION_CLEANUP_INTERVAL_SECONDS
 from rommy.net.errors import (
     INVALID_PAYLOAD,
     INVALID_PHASE,
@@ -42,25 +42,18 @@ from rommy.net.protocol import Envelope
 if TYPE_CHECKING:
     from rommy.net.ws_server import ConnectionPipeline
 
-logger = logging.getLogger("rommy.match_service")
-
 
 class MatchService:
-    """Enruta todos los comandos del protocolo v1 entre sesiones y salas."""
+    """Enruta todos los comandos del protocolo v1 entre player_session y RoomManager."""
 
     def __init__(
         self,
         *,
         pipeline: ConnectionPipeline | None = None,
         room_manager: RoomManager | None = None,
-        session_manager: SessionManager | None = None,
-        grace_seconds: int = RECONNECT_GRACE_SECONDS,
     ) -> None:
         self.pipeline = pipeline
         self.room_manager = room_manager or RoomManager()
-        self.session_manager = session_manager or SessionManager(
-            grace_seconds=grace_seconds
-        )
 
     async def _send(self, websocket: WebSocket, message: dict[str, Any]) -> None:
         if self.pipeline is not None:
@@ -72,29 +65,27 @@ class MatchService:
         raw = payload.get("player_name") or payload.get("username")
         if raw is None or raw == "":
             return fallback
-        return sanitize_name(raw, field_label="player_name")
+        return self.room_manager._limpieza_nombre(raw)
 
     def _ensure_session(
         self,
         websocket: WebSocket,
         payload: dict[str, Any],
     ) -> PlayerSession:
-        """Obtiene la sesión ligada al socket o crea una sesión invitada automática."""
-        session = self.session_manager.get_by_websocket(websocket)
+        session = player_session.get_session_by_websocket(websocket)
         if session is not None:
             if payload.get("player_name"):
                 session.player_name = self._resolve_player_name(payload, fallback=session.player_name)
             return session
 
         player_name = self._resolve_player_name(payload)
-        session, _ = self.session_manager.create_session(
+        session, _ = player_session.create_session(
             player_name=player_name,
             websocket=websocket,
         )
         return session
 
     async def handle_envelope(self, websocket: WebSocket, envelope: Envelope) -> None:
-        """Despacha un Envelope v1 validado hacia el handler correspondiente."""
         msg_type = envelope.type
         payload = envelope.payload
 
@@ -131,7 +122,7 @@ class MatchService:
             return
 
         if msg_type == "LEAVE_ROOM":
-            session = self.session_manager.get_by_websocket(websocket)
+            session = player_session.get_session_by_websocket(websocket)
             if session is None:
                 raise AuthError(NOT_AUTHENTICATED, "No existe una sesión activa.")
             await self._run_idempotent(
@@ -143,7 +134,7 @@ class MatchService:
             return
 
         if msg_type == "SET_READY":
-            session = self.session_manager.get_by_websocket(websocket)
+            session = player_session.get_session_by_websocket(websocket)
             if session is None:
                 raise AuthError(NOT_AUTHENTICATED, "Debe iniciar sesión antes de marcar 'ready'.")
             await self._run_idempotent(
@@ -155,7 +146,7 @@ class MatchService:
             return
 
         if msg_type == "START_MATCH":
-            session = self.session_manager.get_by_websocket(websocket)
+            session = player_session.get_session_by_websocket(websocket)
             if session is None:
                 raise AuthError(NOT_AUTHENTICATED, "Debe iniciar sesión antes de iniciar partida.")
             await self._run_idempotent(
@@ -171,7 +162,7 @@ class MatchService:
             return
 
         if msg_type.startswith("CMD_"):
-            session = self.session_manager.get_by_websocket(websocket)
+            session = player_session.get_session_by_websocket(websocket)
             if session is None:
                 raise AuthError(NOT_AUTHENTICATED, "Debe iniciar sesión antes de enviar jugadas.")
             await self._run_idempotent(
@@ -200,8 +191,8 @@ class MatchService:
         envelope: Envelope,
         action,
     ) -> None:
-        response, _cached = await self.session_manager.execute_idempotent(
-            session,
+        response = await player_session.handle_command_async(
+            session.player_id,
             envelope.seq,
             action,
             room=envelope.room,
@@ -220,16 +211,16 @@ class MatchService:
                 )
 
         player_name = self._resolve_player_name(payload)
-        existing = self.session_manager.get_by_websocket(websocket)
+        existing = player_session.get_session_by_websocket(websocket)
         if existing is not None:
             existing.player_name = player_name
-            welcome = self.session_manager.build_welcome(
+            welcome = player_session._build_welcome(
                 existing, seq=envelope.seq, msg_id=envelope.id
             )
             await self._send(websocket, welcome)
             return
 
-        _session, welcome = self.session_manager.create_session(
+        _session, welcome = player_session.create_session(
             player_name=player_name,
             websocket=websocket,
             seq=envelope.seq,
@@ -238,29 +229,24 @@ class MatchService:
         await self._send(websocket, welcome)
 
     async def _handle_auth(self, websocket: WebSocket, envelope: Envelope) -> None:
-        """Maneja reconexión por token (session_token/token) o entrada privada (room_code+password)."""
         payload = envelope.payload
         token = payload.get("token") or payload.get("session_token")
         room_code = payload.get("room_code") or (envelope.room or None)
 
-        # Caso 1: Reconexión con session_token
         if token is not None:
-            client_last_seq = payload.get("last_seq", 0)
-            if isinstance(client_last_seq, bool) or not isinstance(client_last_seq, int):
-                client_last_seq = 0
-
-            session, welcome = self.session_manager.try_reconnect(
-                session_token=token,
-                room_code=room_code,
+            auth_data = dict(payload)
+            if room_code and "room_code" not in auth_data:
+                auth_data["room_code"] = room_code
+            session, welcome = player_session.try_reconnect(
+                auth_data,
                 websocket=websocket,
-                client_last_seq=client_last_seq,
                 seq=envelope.seq,
                 msg_id=envelope.id,
             )
             await self._send(websocket, welcome)
 
-            if session.room_code:
-                room = self.room_manager.get_room(session.room_code)
+            if session.room_id:
+                room = self.room_manager.obtener_sala(session.room_id)
                 if room is not None:
                     if room.status == STATUS_IN_GAME and room.match_state is not None:
                         snapshot = ViewFactory.build_state_snapshot(
@@ -281,7 +267,6 @@ class MatchService:
                         await room.broadcast(state_msg, exclude_player_id=session.player_id)
             return
 
-        # Caso 2: Autenticación a sala privada con room_code + password
         if room_code:
             session = self._ensure_session(websocket, payload)
             join_payload = {
@@ -309,7 +294,7 @@ class MatchService:
 
     async def _handle_list_rooms(self, websocket: WebSocket, envelope: Envelope) -> None:
         page = envelope.payload.get("page", 1)
-        rooms = await self.room_manager.list_rooms(page=page)
+        rooms = await self.room_manager.listar_salas(page=page)
         await self._send(
             websocket,
             build_envelope(
@@ -326,7 +311,7 @@ class MatchService:
         session: PlayerSession,
         envelope: Envelope,
     ) -> dict[str, Any]:
-        room = await self.room_manager.create_room(session, envelope.payload)
+        room = await self.room_manager.crear_sala(session, envelope.payload)
         return build_envelope(
             "ROOM_STATE",
             room.to_state_payload(),
@@ -344,7 +329,7 @@ class MatchService:
         if "room_code" not in join_payload and envelope.room:
             join_payload["room_code"] = envelope.room
 
-        room = await self.room_manager.join_room(session, join_payload)
+        room = await self.room_manager.unirse_sala(session, join_payload)
         state_envelope = build_envelope(
             "ROOM_STATE",
             room.to_state_payload(),
@@ -369,16 +354,16 @@ class MatchService:
         session: PlayerSession,
         envelope: Envelope,
     ) -> dict[str, Any]:
-        if not session.room_code:
+        if not session.room_id:
             raise RoomError(NOT_IN_ROOM, "El jugador no está en ninguna sala.")
 
-        room_code = session.room_code
+        room_code = session.room_id
         leaving_player = {
             "player_id": session.player_id,
             "name": session.player_name,
             "seat": session.seat,
         }
-        room, deleted = await self.room_manager.leave_room(session)
+        room, deleted = await self.room_manager.salir_sala(session)
 
         left_envelope = build_envelope(
             "PLAYER_LEFT",
@@ -405,7 +390,7 @@ class MatchService:
         if not isinstance(ready, bool):
             raise ProtocolError(INVALID_PAYLOAD, "SET_READY requiere 'ready' booleano.")
 
-        room = await self.room_manager.set_ready(session, ready)
+        room = await self.room_manager.marcar_listo(session, ready)
         state_envelope = build_envelope(
             "ROOM_STATE",
             room.to_state_payload(),
@@ -424,9 +409,8 @@ class MatchService:
         session: PlayerSession,
         envelope: Envelope,
     ) -> dict[str, Any]:
-        room, match_state = await self.room_manager.start_match(session)
+        room, match_state = await self.room_manager.iniciar_partida(session)
 
-        # Enviar MATCH_STARTED con vista proyectada individual a cada jugador
         host_response: dict[str, Any] | None = None
         for pid in list(room.seat_order):
             projected_view = ViewFactory.project(match_state, pid)
@@ -454,12 +438,12 @@ class MatchService:
         websocket: WebSocket,
         envelope: Envelope,
     ) -> None:
-        session = self.session_manager.get_by_websocket(websocket)
+        session = player_session.get_session_by_websocket(websocket)
         if session is None:
             raise AuthError(NOT_AUTHENTICATED, "Debe iniciar sesión antes de pedir un snapshot.")
-        if not session.room_code:
+        if not session.room_id:
             raise RoomError(ROOM_NOT_FOUND, "El jugador no pertenece a ninguna sala.")
-        room = self.room_manager.get_room(session.room_code)
+        room = self.room_manager.obtener_sala(session.room_id)
         if room is None:
             raise RoomError(ROOM_NOT_FOUND, "La sala no existe.")
 
@@ -489,8 +473,7 @@ class MatchService:
         session: PlayerSession,
         envelope: Envelope,
     ) -> dict[str, Any]:
-        """Punto de extensión donde se acoplará RulesEngine en la siguiente fase."""
-        if not session.room_code:
+        if not session.room_id:
             return build_command_rejected_envelope(
                 NOT_IN_ROOM,
                 "El jugador no pertenece a ninguna sala activa.",
@@ -502,17 +485,16 @@ class MatchService:
             INVALID_PHASE,
             "El motor de reglas (RulesEngine) aún no está acoplado a esta sala.",
             ack=envelope.seq,
-            room=session.room_code,
+            room=session.room_id,
             msg_id=envelope.id,
         )
 
     async def handle_disconnect(self, websocket: WebSocket) -> None:
-        """Inicia la ventana de gracia de 120 s al caer la conexión de un jugador."""
-        session = self.session_manager.mark_disconnected(websocket=websocket)
-        if session is None or not session.room_code:
+        session = player_session.mark_disconnected(websocket=websocket)
+        if session is None or not session.room_id:
             return
 
-        room = self.room_manager.get_room(session.room_code)
+        room = self.room_manager.obtener_sala(session.room_id)
         if room is None:
             return
 
@@ -521,18 +503,17 @@ class MatchService:
         )
 
     async def cleanup_expired_once(self, now: float | None = None) -> int:
-        """Expulsa sesiones cuyo tiempo de gracia (120 s) venció y limpia salas vacías."""
-        expired = self.session_manager.cleanup_expired_sessions(now=now)
+        expired = player_session.cleanup_expired_sessions(now=now)
         for session in expired:
-            if not session.room_code:
+            if not session.room_id:
                 continue
-            room_code = session.room_code
+            room_code = session.room_id
             leaving_player = {
                 "player_id": session.player_id,
                 "name": session.player_name,
                 "seat": session.seat,
             }
-            room, deleted = await self.room_manager.leave_room(session)
+            room, deleted = await self.room_manager.salir_sala(session)
             if room is not None and not deleted:
                 await room.broadcast(
                     build_envelope("PLAYER_LEFT", {"player": leaving_player}, room=room_code)
@@ -542,8 +523,9 @@ class MatchService:
                 )
         return len(expired)
 
-    async def run_cleanup_loop(self, interval_seconds: float = 10.0) -> None:
-        """Tarea periódica en segundo plano que libera sesiones expiradas y salas vacías."""
+    async def run_cleanup_loop(
+        self, interval_seconds: float = SESSION_CLEANUP_INTERVAL_SECONDS
+    ) -> None:
         try:
             while True:
                 await asyncio.sleep(interval_seconds)

@@ -1,27 +1,23 @@
-"""Gestión de sesiones, tokens de reconexión (120 s) e idempotencia por seq.
+"""Persistencia temporal de jugadores caídos, reconexión (120 s) e idempotencia.
 
 Ubicación: server/rommy/app/player_session.py
-Basado en la entrega de ID-0020 (Mariana Villamizar), corregido e integrado con:
-- Código estable SESSION_EXPIRED (en lugar de AUTH_REJECTED / sesion_expirada).
-- Mensaje WELCOME conforme al Envelope oficial de 6 llaves v1.
-- Asociación con WebSocket activo para envíos directos y broadcasts.
-- Idempotencia segura ante seq repetidos o atrasados sin devolver None.
-- Encapsulación en SessionManager para aislar instancias y tests.
+Basado en la entrega original de ID-0020 (Mariana Villamizar).
+Cambios estrictamente necesarios aplicados:
+- Agrega player_name, ready, websocket y send() a PlayerSession para broadcasts del Lobby.
+- _build_welcome() empaqueta WELCOME dentro del Envelope v1 de 6 llaves.
+- Reemplaza AUTH_REJECTED / 'sesion_expirada' por AuthError(SESSION_EXPIRED) y RoomError(ROOM_NOT_FOUND).
+- handle_command / handle_command_async no retornan None ni fallan por saltos de seq (devuelven caché o OUTDATED_SEQ).
+- Agrega búsqueda por websocket (get_session_by_websocket) y soporte de websocket en mark_disconnected.
 """
 
 from __future__ import annotations
 
 import secrets
+import threading
 import time
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
-from fastapi import WebSocket
-
-from rommy.config import (
-    MAX_CACHED_RESPONSES_PER_PLAYER,
-    RECONNECT_GRACE_SECONDS,
-)
 from rommy.net.errors import (
     ROOM_NOT_FOUND,
     SESSION_EXPIRED,
@@ -31,26 +27,24 @@ from rommy.net.errors import (
     build_error_envelope,
 )
 
-GRACE_SECONDS = RECONNECT_GRACE_SECONDS
+GRACE_SECONDS = 120
+MAX_CACHED_RESPONSES_PER_PLAYER = 100
 
 
-@dataclass(slots=True)
+@dataclass
 class PlayerSession:
-    """Representa la sesión persistente de un jugador y su conexión actual."""
-
     player_id: str
-    player_name: str
     session_token: str
-    room_code: str | None = None
-    seat: int | None = None
-    ready: bool = False
+    room_id: Optional[str] = None
+    seat: Optional[int] = None
     connected: bool = True
-    disconnected_at: float | None = None
+    disconnected_at: Optional[float] = None
     last_seq: int = 0
-    websocket: WebSocket | None = None
+    player_name: str = "Jugador"
+    ready: bool = False
+    websocket: Optional[Any] = None
 
-    async def send(self, message: dict[str, Any]) -> bool:
-        """Envía un Envelope JSON al WebSocket activo de esta sesión."""
+    async def send(self, message: Dict[str, Any]) -> bool:
         if not self.connected or self.websocket is None:
             return False
         try:
@@ -60,304 +54,379 @@ class PlayerSession:
             return False
 
 
-class SessionManager:
-    """Administra sesiones activas, gracia de 120 s, last_seq y caché idempotente."""
+sessions: Dict[str, PlayerSession] = {}
+last_seq: Dict[str, int] = {}
+response_cache: Dict[Tuple[str, int], Any] = {}
+_ws_to_token: Dict[int, str] = {}
 
-    def __init__(
-        self,
-        *,
-        grace_seconds: int = GRACE_SECONDS,
-        max_cached_per_player: int = MAX_CACHED_RESPONSES_PER_PLAYER,
-    ) -> None:
-        self.grace_seconds = grace_seconds
-        self.max_cached_per_player = max_cached_per_player
-        self.sessions: dict[str, PlayerSession] = {}
-        self.last_seq: dict[str, int] = {}
-        self.response_cache: dict[tuple[str, int], dict[str, Any]] = {}
-        self._ws_to_token: dict[int, str] = {}
-        self._player_to_token: dict[str, str] = {}
+_lock = threading.RLock()
 
-    @staticmethod
-    def _now_monotonic() -> float:
-        return time.monotonic()
 
-    @staticmethod
-    def _make_session_token() -> str:
-        return secrets.token_urlsafe(24)
+def _now_monotonic() -> float:
+    return time.monotonic()
 
-    def _trim_response_cache(self, player_id: str) -> None:
-        keys = [
-            (seq, key)
-            for key in self.response_cache.keys()
-            for pid, seq in (key,)
-            if pid == player_id
-        ]
-        if len(keys) <= self.max_cached_per_player:
-            return
-        keys.sort(key=lambda item: item[0])
-        excess = len(keys) - self.max_cached_per_player
-        for _, key in keys[:excess]:
-            self.response_cache.pop(key, None)
 
-    def build_welcome(
-        self,
-        session: PlayerSession,
-        *,
-        seq: int = 0,
-        msg_id: str | None = None,
-        missed_responses: list[dict[str, Any]] | None = None,
-    ) -> dict[str, Any]:
-        """Construye el Envelope oficial WELCOME con session_token y server_time."""
-        payload: dict[str, Any] = {
-            "session_token": session.session_token,
-            "server_time": time.time(),
-            "player_id": session.player_id,
-            "player_name": session.player_name,
-            "last_seq": self.last_seq.get(session.player_id, session.last_seq),
-        }
-        if missed_responses:
-            payload["missed_responses"] = missed_responses
+def _make_session_token() -> str:
+    return secrets.token_urlsafe(18)
 
-        return build_envelope(
-            "WELCOME",
-            payload,
-            room=session.room_code or "",
-            seq=seq,
-            msg_id=msg_id,
-        )
 
-    def create_session(
-        self,
-        *,
-        player_id: str | None = None,
-        player_name: str = "Jugador",
-        websocket: WebSocket | None = None,
-        room_code: str | None = None,
-        seat: int | None = None,
-        seq: int = 0,
-        msg_id: str | None = None,
-    ) -> tuple[PlayerSession, dict[str, Any]]:
-        """Crea una sesión nueva con session_token y retorna (session, welcome_envelope)."""
+def _trim_response_cache(player_id: str) -> None:
+    keys: List[Tuple[int, Tuple[str, int]]] = []
+
+    for key in response_cache.keys():
+        pid, seq = key
+        if pid == player_id:
+            keys.append((seq, key))
+
+    if len(keys) <= MAX_CACHED_RESPONSES_PER_PLAYER:
+        return
+
+    keys.sort(key=lambda item: item[0])
+
+    excess = len(keys) - MAX_CACHED_RESPONSES_PER_PLAYER
+    for _, key in keys[:excess]:
+        response_cache.pop(key, None)
+
+
+def _build_welcome(
+    session: PlayerSession,
+    missed_responses: Optional[List[Any]] = None,
+    *,
+    seq: int = 0,
+    msg_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    current_seq = last_seq.get(session.player_id, session.last_seq)
+    payload: Dict[str, Any] = {
+        "session_token": session.session_token,
+        "server_time": time.time(),
+        "player_id": session.player_id,
+        "player_name": session.player_name,
+        "last_seq": current_seq,
+    }
+    if missed_responses:
+        payload["missed_responses"] = missed_responses
+
+    return build_envelope(
+        "WELCOME",
+        payload,
+        room=session.room_id or "",
+        seq=seq,
+        msg_id=msg_id,
+    )
+
+
+def create_session(
+    player_id: Optional[str] = None,
+    room_id: Optional[str] = None,
+    seat: Optional[int] = None,
+    *,
+    player_name: str = "Jugador",
+    websocket: Optional[Any] = None,
+    seq: int = 0,
+    msg_id: Optional[str] = None,
+) -> Tuple[PlayerSession, Dict[str, Any]]:
+    with _lock:
         pid = player_id or f"p_{secrets.token_hex(6)}"
+        old_tokens = [
+            token
+            for token, session in sessions.items()
+            if session.player_id == pid
+        ]
+        for token in old_tokens:
+            old = sessions.pop(token, None)
+            if old and old.websocket is not None:
+                _ws_to_token.pop(id(old.websocket), None)
 
-        # Si el mismo player_id ya tenía un token previo, reemplazarlo limpiamente
-        old_token = self._player_to_token.pop(pid, None)
-        if old_token:
-            old_session = self.sessions.pop(old_token, None)
-            if old_session and old_session.websocket is not None:
-                self._ws_to_token.pop(id(old_session.websocket), None)
-
-        current_seq = self.last_seq.setdefault(pid, 0)
-        token = self._make_session_token()
+        current_seq = last_seq.setdefault(pid, 0)
+        token = _make_session_token()
         session = PlayerSession(
             player_id=pid,
-            player_name=player_name,
             session_token=token,
-            room_code=room_code,
+            room_id=room_id,
             seat=seat,
-            ready=False,
             connected=True,
             disconnected_at=None,
             last_seq=current_seq,
+            player_name=player_name,
+            ready=False,
             websocket=websocket,
         )
 
-        self.sessions[token] = session
-        self._player_to_token[pid] = token
+        sessions[token] = session
         if websocket is not None:
-            self._ws_to_token[id(websocket)] = token
+            _ws_to_token[id(websocket)] = token
 
-        welcome = self.build_welcome(session, seq=seq, msg_id=msg_id)
+        welcome = _build_welcome(session, seq=seq, msg_id=msg_id)
         return session, welcome
 
-    def get_by_websocket(self, websocket: WebSocket) -> PlayerSession | None:
-        token = self._ws_to_token.get(id(websocket))
+
+def get_session_by_websocket(websocket: Any) -> Optional[PlayerSession]:
+    with _lock:
+        token = _ws_to_token.get(id(websocket))
         if not token:
             return None
-        return self.sessions.get(token)
+        return sessions.get(token)
 
-    def get_by_token(self, session_token: str) -> PlayerSession | None:
-        return self.sessions.get(session_token)
 
-    def mark_disconnected(
-        self,
-        *,
-        session_token: str | None = None,
-        websocket: WebSocket | None = None,
-        now: float | None = None,
-    ) -> PlayerSession | None:
-        """Marca una sesión desconectada e inicia su ventana de gracia de 120 s."""
+def mark_disconnected(
+    session_token: Optional[str] = None,
+    *,
+    websocket: Optional[Any] = None,
+) -> Optional[PlayerSession]:
+    with _lock:
         token = session_token
         if token is None and websocket is not None:
-            token = self._ws_to_token.pop(id(websocket), None)
-
+            token = _ws_to_token.pop(id(websocket), None)
         if not token:
             return None
 
-        session = self.sessions.get(token)
+        session = sessions.get(token)
         if session is None:
             return None
 
         if session.websocket is not None:
-            self._ws_to_token.pop(id(session.websocket), None)
+            _ws_to_token.pop(id(session.websocket), None)
             session.websocket = None
 
         if not session.connected:
             return session
 
         session.connected = False
-        session.disconnected_at = self._now_monotonic() if now is None else now
+        session.disconnected_at = _now_monotonic()
+
         return session
 
-    def is_expired(
-        self,
-        session: PlayerSession,
-        now: float | None = None,
-    ) -> bool:
-        """Indica si venció el tiempo de gracia (120 s) de una sesión desconectada."""
-        if session.connected or session.disconnected_at is None:
-            return False
-        current = self._now_monotonic() if now is None else now
-        return (current - session.disconnected_at) > self.grace_seconds
 
-    def try_reconnect(
-        self,
-        *,
-        session_token: str | None,
-        room_code: str | None = None,
-        websocket: WebSocket | None = None,
-        client_last_seq: int = 0,
-        seq: int = 0,
-        msg_id: str | None = None,
-        now: float | None = None,
-    ) -> tuple[PlayerSession, dict[str, Any]]:
-        """Reautentica una sesión existente mediante session_token dentro de la gracia."""
-        if not session_token or not isinstance(session_token, str):
+def is_expired(
+    session: PlayerSession,
+    now: Optional[float] = None,
+) -> bool:
+    if session.connected:
+        return False
+
+    if session.disconnected_at is None:
+        return False
+
+    current = _now_monotonic() if now is None else now
+    return (current - session.disconnected_at) > GRACE_SECONDS
+
+
+def try_reconnect(
+    auth_message: Dict[str, Any],
+    *,
+    websocket: Optional[Any] = None,
+    seq: int = 0,
+    msg_id: Optional[str] = None,
+) -> Tuple[PlayerSession, Dict[str, Any]]:
+    with _lock:
+        token = auth_message.get("session_token") or auth_message.get("token")
+        room = (
+            auth_message.get("room")
+            or auth_message.get("room_code")
+            or auth_message.get("room_id")
+        )
+        client_seq = auth_message.get("last_seq", 0)
+
+        try:
+            client_seq = int(client_seq)
+        except (TypeError, ValueError):
+            client_seq = 0
+
+        if not token or not isinstance(token, str):
             raise AuthError(SESSION_EXPIRED, "Token de sesión inválido o ausente.")
 
-        session = self.sessions.get(session_token)
+        session = sessions.get(token)
         if session is None:
             raise AuthError(SESSION_EXPIRED, "La sesión no existe o ha expirado.")
 
-        if self.is_expired(session, now=now):
-            self.remove_session(session_token)
-            raise AuthError(SESSION_EXPIRED, "El periodo de gracia de 120 s ha vencido.")
-
-        if room_code and session.room_code and room_code != session.room_code:
+        if (
+            room is not None
+            and room != ""
+            and session.room_id is not None
+            and room != session.room_id
+        ):
             raise RoomError(ROOM_NOT_FOUND, "La sesión no corresponde a la sala indicada.")
 
-        # Reenlazar el nuevo WebSocket
+        if is_expired(session):
+            remove_session(token)
+            raise AuthError(SESSION_EXPIRED, "El periodo de gracia de 120 s ha vencido.")
+
         if session.websocket is not None:
-            self._ws_to_token.pop(id(session.websocket), None)
+            _ws_to_token.pop(id(session.websocket), None)
 
         session.connected = True
         session.disconnected_at = None
         session.websocket = websocket
         if websocket is not None:
-            self._ws_to_token[id(websocket)] = session_token
+            _ws_to_token[id(websocket)] = token
 
-        missed = self._collect_missed_responses(session.player_id, client_last_seq)
-        welcome = self.build_welcome(
-            session,
-            seq=seq,
-            msg_id=msg_id,
-            missed_responses=missed,
-        )
-        return session, welcome
+        missed = _collect_missed_responses(session.player_id, client_seq)
+        return session, _build_welcome(session, missed, seq=seq, msg_id=msg_id)
 
-    def _collect_missed_responses(
-        self,
-        player_id: str,
-        client_seq: int,
-    ) -> list[dict[str, Any]]:
-        items: list[tuple[int, dict[str, Any]]] = [
-            (seq, value)
-            for (pid, seq), value in self.response_cache.items()
-            if pid == player_id and seq > client_seq
-        ]
-        items.sort(key=lambda item: item[0])
-        return [value for _, value in items]
 
-    async def execute_idempotent(
-        self,
-        session: PlayerSession,
-        seq: int,
-        execute: Callable[[], Awaitable[dict[str, Any]]],
-        *,
-        room: str | None = "",
-        msg_id: str | None = None,
-    ) -> tuple[dict[str, Any], bool]:
-        """Ejecuta un comando con idempotencia estricta por (player_id, seq).
+def _collect_missed_responses(
+    player_id: str,
+    client_seq: int,
+) -> List[Any]:
+    items: List[Tuple[int, Any]] = []
 
-        Retorna ``(respuesta_envelope, fue_cacheada)``.
-        - Si ``seq == 0``: ejecuta sin afectar last_seq (consultas sin orden estricto).
-        - Si ``seq <= last_seq[player_id]``: devuelve respuesta cacheada si existe,
-          o un ERROR explícito OUTDATED_SEQ si era un seq atrasado no cacheado.
-        - Si ``seq > last_seq[player_id]``: ejecuta, guarda en caché y actualiza last_seq.
-        """
+    for (pid, seq), value in response_cache.items():
+        if pid == player_id and seq > client_seq:
+            items.append((seq, value))
+
+    items.sort(key=lambda item: item[0])
+    return [value for _, value in items]
+
+
+def handle_command(
+    player_id: str,
+    seq: int,
+    execute: Callable[[], Any],
+    *,
+    room: Optional[str] = "",
+    msg_id: Optional[str] = None,
+) -> Any:
+    with _lock:
         if seq <= 0:
-            result = await execute()
-            return result, False
+            return execute()
 
-        current = self.last_seq.get(session.player_id, 0)
+        current = last_seq.get(player_id, 0)
+
         if seq <= current:
-            cached = self.response_cache.get((session.player_id, seq))
+            cached = response_cache.get((player_id, seq))
             if cached is not None:
-                return cached, True
-            return (
-                build_error_envelope(
-                    "OUTDATED_SEQ",
-                    f"Secuencia atrasada o duplicada (seq={seq}, last_seq={current}).",
-                    room=room,
-                    seq=seq,
-                    msg_id=msg_id,
-                ),
-                True,
+                return cached
+            return build_error_envelope(
+                "OUTDATED_SEQ",
+                f"Secuencia atrasada o duplicada (seq={seq}, last_seq={current}).",
+                room=room,
+                seq=seq,
+                msg_id=msg_id,
             )
 
-        result = await execute()
-        self.response_cache[(session.player_id, seq)] = result
-        self.last_seq[session.player_id] = seq
-        session.last_seq = seq
-        self._trim_response_cache(session.player_id)
-        return result, False
+        result = execute()
 
-    def cleanup_expired_sessions(self, now: float | None = None) -> list[PlayerSession]:
-        """Elimina sesiones cuya gracia de 120 s haya vencido y las retorna."""
-        current = self._now_monotonic() if now is None else now
+        response_cache[(player_id, seq)] = result
+        last_seq[player_id] = seq
+
+        for session in sessions.values():
+            if session.player_id == player_id:
+                session.last_seq = seq
+                break
+
+        _trim_response_cache(player_id)
+        return result
+
+
+async def handle_command_async(
+    player_id: str,
+    seq: int,
+    execute: Callable[[], Awaitable[Dict[str, Any]]],
+    *,
+    room: Optional[str] = "",
+    msg_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Versión asíncrona de handle_command con idempotencia por (player_id, seq)."""
+    if seq <= 0:
+        return await execute()
+
+    with _lock:
+        current = last_seq.get(player_id, 0)
+        if seq <= current:
+            cached = response_cache.get((player_id, seq))
+            if cached is not None:
+                return cached
+            return build_error_envelope(
+                "OUTDATED_SEQ",
+                f"Secuencia atrasada o duplicada (seq={seq}, last_seq={current}).",
+                room=room,
+                seq=seq,
+                msg_id=msg_id,
+            )
+
+    result = await execute()
+
+    with _lock:
+        response_cache[(player_id, seq)] = result
+        last_seq[player_id] = seq
+        for session in sessions.values():
+            if session.player_id == player_id:
+                session.last_seq = seq
+                break
+        _trim_response_cache(player_id)
+
+    return result
+
+
+def cleanup_expired_sessions(
+    now: Optional[float] = None,
+) -> List[PlayerSession]:
+    with _lock:
+        current = _now_monotonic() if now is None else now
+
         expired_sessions = [
             session
-            for session in list(self.sessions.values())
-            if self.is_expired(session, now=current)
+            for session in list(sessions.values())
+            if is_expired(session, now=current)
         ]
+
         for session in expired_sessions:
-            self.remove_session(session.session_token)
+            remove_session(session.session_token)
+
         return expired_sessions
 
-    def remove_session(self, session_token: str) -> PlayerSession | None:
-        """Elimina por completo una sesión y libera su caché de respuestas."""
-        session = self.sessions.pop(session_token, None)
+
+def remove_session(session_token: str) -> None:
+    with _lock:
+        session = sessions.pop(session_token, None)
         if session is None:
-            return None
+            return
 
         if session.websocket is not None:
-            self._ws_to_token.pop(id(session.websocket), None)
+            _ws_to_token.pop(id(session.websocket), None)
 
-        pid = session.player_id
-        if self._player_to_token.get(pid) == session_token:
-            self._player_to_token.pop(pid, None)
-            self.last_seq.pop(pid, None)
+        player_id = session.player_id
+
+        still_exists = any(
+            other.player_id == player_id
+            for other in sessions.values()
+        )
+
+        if not still_exists:
+            last_seq.pop(player_id, None)
+
             keys_to_delete = [
-                key for key in self.response_cache.keys() if key[0] == pid
+                key
+                for key in response_cache.keys()
+                if key[0] == player_id
             ]
             for key in keys_to_delete:
-                self.response_cache.pop(key, None)
+                response_cache.pop(key, None)
 
-        return session
 
-    def clear(self) -> None:
-        self.sessions.clear()
-        self.last_seq.clear()
-        self.response_cache.clear()
-        self._ws_to_token.clear()
-        self._player_to_token.clear()
+def reset_all() -> None:
+    with _lock:
+        sessions.clear()
+        last_seq.clear()
+        response_cache.clear()
+        _ws_to_token.clear()
+
+
+__all__ = [
+    "GRACE_SECONDS",
+    "MAX_CACHED_RESPONSES_PER_PLAYER",
+    "PlayerSession",
+    "sessions",
+    "last_seq",
+    "response_cache",
+    "create_session",
+    "get_session_by_websocket",
+    "mark_disconnected",
+    "is_expired",
+    "try_reconnect",
+    "handle_command",
+    "handle_command_async",
+    "cleanup_expired_sessions",
+    "remove_session",
+    "reset_all",
+]

@@ -16,23 +16,17 @@ Servidor autoritativo en Python (FastAPI + WebSockets + asyncio) que integra el 
 - `rommy/app/view_factory.py`: Proyección anti-cheat `ViewFactory.project(state, player_id)` + `STATE_PATCH` / `STATE_SNAPSHOT`.
 - `rommy/persistence/repository.py`: Repositorio en memoria para salas activas.
 - `scripts/run_dev.py`: Lanzador rápido para LAN (imprime `ws://<IP_LAN>:8765/ws`).
-- `tests/`: Suite automatizada con `pytest` (`test_protocol.py`, `test_room_manager.py`, `test_view_filtering.py`, `test_lobby_flow.py`).
 
 ## Instalación de dependencias
+Desde `server/`:
 ```powershell
-python -m venv ..\..\temp\venv
-..\..\temp\venv\Scripts\python.exe -m pip install -r requirements.txt
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
 ## Arrancar el servidor en LAN
-Desde `entregable/server`:
+Desde `server/`:
 ```powershell
-..\..\temp\venv\Scripts\python.exe scripts/run_dev.py
+.venv\Scripts\python.exe scripts/run_dev.py
 ```
 El servidor escuchará en `0.0.0.0:8765` e imprimirá la URL LAN exacta (`ws://<TU_IP_LAN>:8765/ws`) para conectar los clientes Godot (`WebSocketPeer`) de la misma red Wi-Fi.
-
-## Ejecutar la suite de pruebas automatizadas
-Desde `entregable/server`:
-```powershell
-..\..\temp\venv\Scripts\python.exe -m pytest -v
-```

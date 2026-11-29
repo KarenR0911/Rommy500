@@ -1,14 +1,12 @@
-"""Servidor asíncrono WebSocket (LAN ws:// y producción TLS wss://) con FastAPI.
-
+"""
+Servidor asíncrono WebSocket (LAN ws:// y TLS wss://) usando FastAPI.
 Ubicación: server/rommy/net/ws_server.py
-Basado en la entrega de ID-0017 (Hugo Muñoz), corregido e integrado con:
-- Endpoint exacto /ws.
-- Latidos JSON PING / PONG con payload exclusivo {'t': ...} cada 20 segundos
-  dentro del Envelope oficial v1 de 6 llaves.
-- Lectura de frames crudos (text/bytes) -> intercept_message (64 KB + anti-pickle)
-  -> WebSocketRateLimiter -> MatchService (Lobby).
-- Callback on_disconnect para disparar periodo de gracia de 120 s y broadcasts.
-- Soporte LAN (ws://0.0.0.0:8765/ws) por defecto y TLS (wss://) opcional.
+Basado en la entrega original de ID-0017 (Hugo Muñoz).
+Cambios estrictamente necesarios aplicados:
+- PING/PONG viajan dentro del Envelope v1 de 6 llaves (compatible con protocol.py).
+- Lectura de frames crudos (websocket.receive()) -> intercept_message -> WebSocketRateLimiter -> módulos.
+- Callback on_disconnect para disparar la ventana de gracia de 120 s.
+- Soporte LAN (certfile/keyfile opcionales) manteniendo TLS obligatorio si se indican.
 """
 
 from __future__ import annotations
@@ -18,38 +16,36 @@ from contextlib import asynccontextmanager
 import logging
 import time
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Set
 
 import uvicorn
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
-from rommy.config import (
-    HEARTBEAT_INTERVAL_SECONDS,
-    PROTOCOL_VERSION,
-    WS_ENDPOINT,
-    ServerConfig,
-)
 from rommy.net.errors import (
     INVALID_TRANSPORT,
     RommyError,
     build_envelope,
     build_error_envelope,
 )
-from rommy.net.protocol import Envelope, HEARTBEAT_KEY, intercept_message
+from rommy.net.protocol import Envelope, intercept_message
 from rommy.net.rate_limit import WebSocketRateLimiter
 
-logger = logging.getLogger("rommy.ws_server")
-
-# Constantes estrictas requeridas en ID-0017
+# Nomenclatura y variables estrictas requeridas (conservadas de ID-0017):
+# a) Ruta exacta de conexión
+WS_ENDPOINT: str = "/ws"
+# b) Tipos de mensaje de latido
 PING: str = "PING"
 PONG: str = "PONG"
-HEARTBEAT_INTERVAL: int = HEARTBEAT_INTERVAL_SECONDS
+# c) Única llave permitida en el payload de latido
+HEARTBEAT_KEY: str = "t"
+# d) Intervalo estricto de latido en segundos
+HEARTBEAT_INTERVAL: int = 20
 
-EnvelopeHandler = Callable[[WebSocket, Envelope], Awaitable[None]]
+ModuleHandler = Callable[[WebSocket, Envelope], Awaitable[None]]
 DisconnectHandler = Callable[[WebSocket], Awaitable[None]]
 
 
-def _build_heartbeat_envelope(
+def _build_heartbeat(
     msg_type: str,
     t_value: float | int | None = None,
     *,
@@ -57,7 +53,7 @@ def _build_heartbeat_envelope(
     seq: int = 0,
     msg_id: str | None = None,
 ) -> dict[str, Any]:
-    """Construye un PING o PONG conforme al Envelope v1 con payload único {'t'}."""
+    """Construye un mensaje PING o PONG en Envelope v1 cuyo payload contiene únicamente 't'."""
     return build_envelope(
         msg_type,
         {HEARTBEAT_KEY: time.time() if t_value is None else t_value},
@@ -68,33 +64,28 @@ def _build_heartbeat_envelope(
 
 
 class ConnectionPipeline:
-    """Tubería WebSocket que gestiona conexiones, latidos, validación y despacho."""
+    """Tubería autónoma WebSocket que mantiene viva la conexión y permite acoplar otros módulos."""
 
-    def __init__(
-        self,
-        *,
-        heartbeat_interval: int = HEARTBEAT_INTERVAL,
-        rate_limiter: WebSocketRateLimiter | None = None,
-    ) -> None:
-        self.heartbeat_interval = heartbeat_interval
+    def __init__(self, rate_limiter: WebSocketRateLimiter | None = None) -> None:
+        self.heartbeat_interval = HEARTBEAT_INTERVAL
         self.rate_limiter = rate_limiter or WebSocketRateLimiter()
-        self.active_connections: set[WebSocket] = set()
-        self._modules: list[EnvelopeHandler] = []
+        self.active_connections: Set[WebSocket] = set()
+        self._modules: list[ModuleHandler] = []
         self._disconnect_handlers: list[DisconnectHandler] = []
         self._awaiting_pong: dict[WebSocket, bool] = {}
 
-    def connect_module(self, handler: EnvelopeHandler) -> EnvelopeHandler:
-        """Suscribe un módulo consumidor de Envelopes ya validados."""
+    def connect_module(self, handler: ModuleHandler) -> ModuleHandler:
+        """Permite a otros módulos suscribirse de inmediato a los mensajes entrantes."""
         self._modules.append(handler)
         return handler
 
     def on_disconnect(self, handler: DisconnectHandler) -> DisconnectHandler:
-        """Suscribe un callback ejecutado cuando un cliente cierra o pierde conexión."""
+        """Permite notificar a los módulos cuando un cliente pierde la conexión."""
         self._disconnect_handlers.append(handler)
         return handler
 
     async def send_json(self, websocket: WebSocket, data: dict[str, Any]) -> bool:
-        """Envía un diccionario JSON a un cliente conectado de forma segura."""
+        """Envía un diccionario JSON a un cliente conectado."""
         if websocket not in self.active_connections:
             return False
         try:
@@ -104,25 +95,19 @@ class ConnectionPipeline:
             await self.disconnect(websocket)
             return False
 
-    def _connection_key(self, websocket: WebSocket) -> str:
-        client = websocket.client
-        host = client.host if client else "unknown"
-        return f"ws:{host}:{id(websocket)}"
-
     async def handle_client(self, websocket: WebSocket) -> None:
-        """Gestiona el ciclo de vida completo de una conexión en /ws."""
+        """Gestiona el ciclo de vida de la conexión en /ws y su latido autónomo."""
         await websocket.accept()
         self.active_connections.add(websocket)
         self._awaiting_pong[websocket] = False
-        conn_key = self._connection_key(websocket)
+        host = websocket.client.host if websocket.client else "unknown"
+        conn_key = f"ws:{host}:{id(websocket)}"
 
         heartbeat_task = asyncio.create_task(self._heartbeat_loop(websocket))
         try:
             while websocket in self.active_connections:
                 raw_event = await websocket.receive()
-                event_type = raw_event.get("type")
-
-                if event_type == "websocket.disconnect":
+                if raw_event.get("type") == "websocket.disconnect":
                     break
 
                 if raw_event.get("text") is not None:
@@ -132,14 +117,11 @@ class ConnectionPipeline:
                 else:
                     await self.send_json(
                         websocket,
-                        build_error_envelope(
-                            INVALID_TRANSPORT,
-                            "Frame WebSocket no soportado.",
-                        ),
+                        build_error_envelope(INVALID_TRANSPORT, "Frame WebSocket no soportado."),
                     )
                     continue
 
-                # 1. Validación estricta de protocolo (64 KB, UTF-8 JSON, anti-pickle, 6 llaves, versión)
+                # 1. Validación estricta (64 KB, UTF-8, anti-pickle, 6 llaves, VERSION_MISMATCH)
                 try:
                     envelope = intercept_message(raw_data)
                 except RommyError as exc:
@@ -149,12 +131,10 @@ class ConnectionPipeline:
                     )
                     continue
 
-                # 2. Control de tráfico sobre frames WebSocket (10 comandos/s por sesión/sala)
-                # Los PONG de respuesta al heartbeat del servidor no consumen cuota de comandos
+                # 2. Rate limiting sobre frames WebSocket (PONG no consume cuota)
                 if envelope.type != PONG:
                     try:
-                        room_key = envelope.room if envelope.room else None
-                        await self.rate_limiter.enforce_ws(conn_key, room_key)
+                        await self.rate_limiter.enforce_ws(conn_key, envelope.room or None)
                     except RommyError as exc:
                         await self.send_json(
                             websocket,
@@ -168,12 +148,12 @@ class ConnectionPipeline:
                         )
                         continue
 
-                # 3. Latidos PING / PONG dentro del Envelope estándar
+                # 3. Latidos PING / PONG
                 if envelope.type == PING:
                     t_val = envelope.payload[HEARTBEAT_KEY]
                     await self.send_json(
                         websocket,
-                        _build_heartbeat_envelope(
+                        _build_heartbeat(
                             PONG,
                             t_val,
                             room=envelope.room,
@@ -187,7 +167,7 @@ class ConnectionPipeline:
                     self._awaiting_pong[websocket] = False
                     continue
 
-                # 4. Despacho a módulos suscritos (MatchService / Lobby)
+                # 4. Despacho a módulos conectados (Lobby / MatchService)
                 for module_handler in self._modules:
                     try:
                         await module_handler(websocket, envelope)
@@ -212,7 +192,7 @@ class ConnectionPipeline:
             await self.disconnect(websocket)
 
     async def _heartbeat_loop(self, websocket: WebSocket) -> None:
-        """Envía PING cada 20 s y cierra la conexión si no recibió PONG previo."""
+        """Envía PING cada 20 segundos y cierra la conexión si no se recibió PONG."""
         loop = asyncio.get_running_loop()
         next_tick = loop.time() + self.heartbeat_interval
 
@@ -227,7 +207,7 @@ class ConnectionPipeline:
                     break
 
                 self._awaiting_pong[websocket] = True
-                if not await self.send_json(websocket, _build_heartbeat_envelope(PING)):
+                if not await self.send_json(websocket, _build_heartbeat(PING)):
                     break
 
                 next_tick += self.heartbeat_interval
@@ -235,51 +215,34 @@ class ConnectionPipeline:
             return
 
     async def disconnect(self, websocket: WebSocket) -> None:
-        """Elimina la conexión activa, notifica a los módulos y cierra el socket."""
+        """Elimina la conexión activa, avisa a los módulos y cierra el socket."""
         if websocket not in self.active_connections:
             return
         self.active_connections.discard(websocket)
         self._awaiting_pong.pop(websocket, None)
-
         for handler in self._disconnect_handlers:
             try:
                 await handler(websocket)
             except Exception:
-                logger.exception("Error en handler on_disconnect")
-
+                logging.exception("Error en on_disconnect")
         try:
             await websocket.close()
         except Exception:
             pass
 
 
-def create_app(
-    config: ServerConfig | None = None,
-) -> tuple[FastAPI, ConnectionPipeline, Any]:
-    """Instancia la aplicación FastAPI completamente cableada al Lobby de Rommy 500."""
+def create_app() -> tuple[FastAPI, ConnectionPipeline]:
+    """Instancia la aplicación FastAPI con el endpoint exacto /ws conectado al Lobby."""
     from rommy.app.match_service import MatchService
 
-    cfg = config or ServerConfig()
-    rate_limiter = WebSocketRateLimiter(
-        max_commands_per_second=cfg.max_commands_per_second,
-    )
-    ws_pipeline = ConnectionPipeline(
-        heartbeat_interval=cfg.heartbeat_interval,
-        rate_limiter=rate_limiter,
-    )
-    match_service = MatchService(
-        pipeline=ws_pipeline,
-        grace_seconds=cfg.reconnect_grace_seconds,
-    )
-
+    ws_pipeline = ConnectionPipeline()
+    match_service = MatchService(pipeline=ws_pipeline)
     ws_pipeline.connect_module(match_service.handle_envelope)
     ws_pipeline.on_disconnect(match_service.handle_disconnect)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        cleanup_task = asyncio.create_task(
-            match_service.run_cleanup_loop(cfg.session_cleanup_interval)
-        )
+        cleanup_task = asyncio.create_task(match_service.run_cleanup_loop())
         try:
             yield
         finally:
@@ -289,21 +252,7 @@ def create_app(
             except asyncio.CancelledError:
                 pass
 
-    fastapi_app = FastAPI(
-        title="Rommy 500 Server",
-        version="1.0.0",
-        lifespan=lifespan,
-    )
-
-    @fastapi_app.get("/health")
-    async def health() -> dict[str, Any]:
-        return {
-            "status": "ok",
-            "protocol_version": PROTOCOL_VERSION,
-            "endpoint": WS_ENDPOINT,
-            "active_connections": len(ws_pipeline.active_connections),
-            "active_rooms": match_service.room_manager.room_count(),
-        }
+    fastapi_app = FastAPI(lifespan=lifespan)
 
     @fastapi_app.websocket(WS_ENDPOINT)
     async def websocket_endpoint(websocket: WebSocket) -> None:
@@ -311,51 +260,59 @@ def create_app(
 
     fastapi_app.state.pipeline = ws_pipeline
     fastapi_app.state.match_service = match_service
-    fastapi_app.state.config = cfg
+    return fastapi_app, ws_pipeline
 
-    return fastapi_app, ws_pipeline, match_service
+
+app, pipeline = create_app()
 
 
 def build_uvicorn_config(
-    config: ServerConfig | None = None,
-    *,
-    fastapi_app: FastAPI | None = None,
+    host: str = "0.0.0.0",
+    port: int = 8765,
+    certfile: str | Path | None = None,
+    keyfile: str | Path | None = None,
+    fastapi_app: FastAPI = app,
 ) -> uvicorn.Config:
-    """Construye la configuración de Uvicorn para LAN (ws://) o producción TLS (wss://)."""
-    cfg = config or ServerConfig()
-    target_app = fastapi_app if fastapi_app is not None else create_app(cfg)[0]
-
+    """Configura Uvicorn para LAN (ws://) o con TLS (wss://) cuando se pasan certificados."""
     ssl_kwargs: dict[str, Any] = {}
-    if cfg.use_tls:
-        if not cfg.certfile or not cfg.keyfile:
-            raise FileNotFoundError(
-                "Se requieren 'certfile' y 'keyfile' válidos cuando use_tls=True."
-            )
-        cert_path, key_path = Path(cfg.certfile), Path(cfg.keyfile)
+    if certfile is not None or keyfile is not None:
+        if not certfile or not keyfile:
+            raise FileNotFoundError("Se requieren 'certfile' y 'keyfile' válidos para TLS/WSS.")
+        cert_path, key_path = Path(certfile), Path(keyfile)
         if not cert_path.is_file() or not key_path.is_file():
-            raise FileNotFoundError(
-                f"Certificados TLS no encontrados: certfile={cert_path}, keyfile={key_path}"
-            )
+            raise FileNotFoundError("Se requieren 'certfile' y 'keyfile' válidos para TLS/WSS.")
         ssl_kwargs["ssl_certfile"] = str(cert_path)
         ssl_kwargs["ssl_keyfile"] = str(key_path)
 
     return uvicorn.Config(
-        app=target_app,
-        host=cfg.host,
-        port=cfg.port,
+        app=fastapi_app,
+        host=host,
+        port=port,
         ws="websockets-sansio",
-        ws_max_size=256 * 1024,  # Tope físico de frame; protocol.py filtra estrictamente >64 KB
-        ws_ping_interval=None,   # Latido gestionado por PING/PONG JSON cada 20 s
+        ws_max_size=256 * 1024,
+        ws_ping_interval=None,
         ws_ping_timeout=None,
         **ssl_kwargs,
     )
 
 
-def run_server(config: ServerConfig | None = None) -> None:
-    """Inicia el servidor Rommy 500 (LAN por defecto, WSS si se configuran certificados)."""
-    uvicorn_cfg = build_uvicorn_config(config)
-    uvicorn.Server(uvicorn_cfg).run()
+def run_wss_server(
+    host: str = "0.0.0.0",
+    port: int = 8765,
+    certfile: str | Path | None = None,
+    keyfile: str | Path | None = None,
+) -> None:
+    """Inicia el servidor asíncrono WebSocket (LAN por defecto, WSS si se indican certificados)."""
+    config = build_uvicorn_config(
+        host=host,
+        port=port,
+        certfile=certfile,
+        keyfile=keyfile,
+        fastapi_app=app,
+    )
+    uvicorn.Server(config).run()
 
 
-# Instancia por defecto lista para `uvicorn rommy.net.ws_server:app`
-app, pipeline, match_service = create_app()
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    run_wss_server()

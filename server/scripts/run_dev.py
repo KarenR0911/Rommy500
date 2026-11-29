@@ -16,13 +16,12 @@ import logging
 import sys
 from pathlib import Path
 
-# Asegurar que `entregable/server` esté en sys.path al ejecutar como script directo
 SERVER_ROOT = Path(__file__).resolve().parent.parent
 if str(SERVER_ROOT) not in sys.path:
     sys.path.insert(0, str(SERVER_ROOT))
 
-from rommy.config import ServerConfig, WS_ENDPOINT, detect_lan_ip
-from rommy.net.ws_server import run_server
+from rommy.config import detect_lan_ip
+from rommy.net.ws_server import WS_ENDPOINT, run_wss_server
 
 
 def parse_args() -> argparse.Namespace:
@@ -60,32 +59,26 @@ def main() -> None:
     )
     args = parse_args()
     use_tls = bool(args.certfile and args.keyfile)
-
-    config = ServerConfig(
-        host=args.host,
-        port=args.port,
-        use_tls=use_tls,
-        certfile=args.certfile,
-        keyfile=args.keyfile,
-    )
-
     scheme = "wss" if use_tls else "ws"
-    http_scheme = "https" if use_tls else "http"
     lan_ip = detect_lan_ip()
 
     print("=" * 64)
     print("  ROMMY 500 — SERVIDOR DE LOBBY MULTIJUGADOR (PROTOCOLO v1)")
     print("=" * 64)
     print(f"  Modo:         {'TLS / WSS' if use_tls else 'LAN local (WS)'}")
-    print(f"  Localhost:    {scheme}://127.0.0.1:{config.port}{WS_ENDPOINT}")
-    print(f"  Red LAN:      {scheme}://{lan_ip}:{config.port}{WS_ENDPOINT}")
-    print(f"  Salud HTTP:   {http_scheme}://{lan_ip}:{config.port}/health")
+    print(f"  Localhost:    {scheme}://127.0.0.1:{args.port}{WS_ENDPOINT}")
+    print(f"  Red LAN:      {scheme}://{lan_ip}:{args.port}{WS_ENDPOINT}")
     print("=" * 64)
     print("  Comparte la URL de 'Red LAN' con los clientes Godot en tu Wi-Fi.")
     print("  Pulsa Ctrl+C para detener el servidor.")
     print("=" * 64)
 
-    run_server(config)
+    run_wss_server(
+        host=args.host,
+        port=args.port,
+        certfile=args.certfile,
+        keyfile=args.keyfile,
+    )
 
 
 if __name__ == "__main__":

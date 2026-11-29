@@ -1,14 +1,12 @@
-"""Módulo de autenticación y hasheo criptográfico Argon2id para salas privadas.
+"""Módulo de autenticación y hasheo criptográfico de credenciales para FastAPI.
 
 Ubicación: server/rommy/net/auth.py
-Basado en la entrega de ID-0021 (Pastor Melendez), integrado con:
-- Constantes estables de protocolo (WRONG_PASSWORD, INVALID_PAYLOAD) en lugar
-  de HTTPException REST.
-- Ejecución no bloqueante mediante asyncio.to_thread + semáforo para no congelar
-  el Event Loop de FastAPI.
+Basado en la entrega original de ID-0021 (Pastor Melendez).
+Cambios estrictamente necesarios aplicados:
+- Reemplaza HTTPException REST por AuthError con códigos estables (WRONG_PASSWORD / INVALID_PAYLOAD).
+- verify_password retorna False en contraseña vacía en vez de lanzar error.
+- Agrega hash_password_async / verify_password_async con asyncio.to_thread para no bloquear el Event Loop.
 """
-
-from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping
@@ -19,16 +17,21 @@ from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatc
 
 from rommy.net.errors import INVALID_PAYLOAD, WRONG_PASSWORD, AuthError
 
+# ============================================================================
+# CONSTANTES ESTRICTAS DE CONFIGURACIÓN Y RESPUESTAS DE ERROR
+# ============================================================================
+
 # A) Variable objetivo estricta
 PASSWORD_KEY: Final[str] = "password"
 
-# Parámetros Argon2id entregados en ID-0021 (nota: optimizables en fase futura)
+# Parámetros recomendados por OWASP para Argon2id
 ARGON2_TIME_COST: Final[int] = 3
 ARGON2_MEMORY_COST_KIB: Final[int] = 65536  # 64 MiB
 ARGON2_PARALLELISM: Final[int] = 4
 ARGON2_HASH_LEN: Final[int] = 32
 ARGON2_SALT_LEN: Final[int] = 16
 
+# C) Constantes de mensajes de error (conservadas de ID-0021)
 ERR_INVALID_PAYLOAD_TYPE: Final[str] = (
     "El conjunto de datos de credenciales debe ser un diccionario válido."
 )
@@ -41,14 +44,14 @@ ERR_INVALID_PASSWORD_VALUE: Final[str] = (
 ERR_INVALID_HASH_FORMAT: Final[str] = (
     "El hash de contraseña almacenado es inválido o está corrupto."
 )
-ERR_WRONG_PASSWORD: Final[str] = (
+ERR_INVALID_CREDENTIALS: Final[str] = (
     "Credenciales inválidas: la contraseña proporcionada no es correcta."
 )
 ERR_HASHING_FAILURE: Final[str] = (
     "Error interno al verificar o procesar el hash criptográfico."
 )
 
-# Instancia configurada con Argon2id
+# Instancia configurada con Argon2id (resistente a ataques GPU/ASIC y side-channel)
 password_hasher: Final[PasswordHasher] = PasswordHasher(
     time_cost=ARGON2_TIME_COST,
     memory_cost=ARGON2_MEMORY_COST_KIB,
@@ -57,21 +60,6 @@ password_hasher: Final[PasswordHasher] = PasswordHasher(
     salt_len=ARGON2_SALT_LEN,
     type=Type.ID,
 )
-
-# Semáforo para limitar hashes concurrentes en memoria (evita picos de RAM)
-_HASH_CONCURRENCY_LIMIT: Final[int] = 2
-_hash_semaphore: asyncio.Semaphore | None = None
-_hash_semaphore_loop: asyncio.AbstractEventLoop | None = None
-
-
-def _get_hash_semaphore() -> asyncio.Semaphore:
-    """Obtiene un semáforo ligado al event loop activo."""
-    global _hash_semaphore, _hash_semaphore_loop
-    loop = asyncio.get_running_loop()
-    if _hash_semaphore is None or _hash_semaphore_loop is not loop:
-        _hash_semaphore = asyncio.Semaphore(_HASH_CONCURRENCY_LIMIT)
-        _hash_semaphore_loop = loop
-    return _hash_semaphore
 
 
 def _validate_plain_password(password: Any) -> str:
@@ -106,22 +94,19 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 
 
 async def hash_password_async(password: str) -> str:
-    """Hashea la contraseña en un hilo del pool sin bloquear el Event Loop."""
-    valid_password = _validate_plain_password(password)
-    async with _get_hash_semaphore():
-        return await asyncio.to_thread(password_hasher.hash, valid_password)
+    """Ejecuta hash_password en un hilo para no bloquear el Event Loop de FastAPI."""
+    return await asyncio.to_thread(hash_password, password)
 
 
 async def verify_password_async(plain_password: str | None, hashed_password: str) -> bool:
-    """Verifica una contraseña contra su hash Argon2id sin bloquear el Event Loop."""
+    """Ejecuta verify_password en un hilo para no bloquear el Event Loop de FastAPI."""
     if not isinstance(plain_password, str) or not plain_password:
         return False
-    async with _get_hash_semaphore():
-        return await asyncio.to_thread(verify_password, plain_password, hashed_password)
+    return await asyncio.to_thread(verify_password, plain_password, hashed_password)
 
 
 def hash_payload_password(payload: Mapping[str, Any]) -> dict[str, Any]:
-    """Aplica el hash criptográfico únicamente a la llave 'password' del diccionario."""
+    """Aplica el hash criptográfico únicamente a la llave ``password`` del diccionario."""
     if not isinstance(payload, Mapping):
         raise AuthError(INVALID_PAYLOAD, ERR_INVALID_PAYLOAD_TYPE)
 
@@ -134,7 +119,7 @@ def hash_payload_password(payload: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def authenticate_payload(payload: Mapping[str, Any], stored_password_hash: str) -> bool:
-    """Verifica la llave 'password' de un diccionario; lanza AuthError(WRONG_PASSWORD) si falla."""
+    """Verifica la llave ``password`` de un diccionario contra un hash almacenado."""
     if not isinstance(payload, Mapping):
         raise AuthError(INVALID_PAYLOAD, ERR_INVALID_PAYLOAD_TYPE)
 
@@ -142,13 +127,13 @@ def authenticate_payload(payload: Mapping[str, Any], stored_password_hash: str) 
         raise AuthError(WRONG_PASSWORD, ERR_MISSING_PASSWORD_KEY)
 
     if not verify_password(payload[PASSWORD_KEY], stored_password_hash):
-        raise AuthError(WRONG_PASSWORD, ERR_WRONG_PASSWORD)
+        raise AuthError(WRONG_PASSWORD, ERR_INVALID_CREDENTIALS)
 
     return True
 
 
 def needs_rehash(hashed_password: str) -> bool:
-    """Indica si un hash válido debe regenerarse tras actualizar parámetros."""
+    """Indica si un hash válido debe regenerarse tras actualizar parámetros de seguridad."""
     if not isinstance(hashed_password, str) or not hashed_password.strip():
         raise AuthError(INVALID_PAYLOAD, ERR_INVALID_HASH_FORMAT)
     try:

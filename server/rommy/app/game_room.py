@@ -76,7 +76,7 @@ class GameRoom:
         while seat in used_seats:
             seat += 1
 
-        session.room_code = self.code
+        session.room_id = self.code
         session.seat = seat
         session.ready = False
         self.players[session.player_id] = session
@@ -92,7 +92,7 @@ class GameRoom:
         if player_id in self.seat_order:
             self.seat_order.remove(player_id)
 
-        session.room_code = None
+        session.room_id = None
         session.seat = None
         session.ready = False
 
