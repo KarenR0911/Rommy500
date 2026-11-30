@@ -4,7 +4,8 @@ extends RefCounted
 ## CLASE: Meld (Equivalente en HTML: core/melds/meld.gd)
 ## CAPA: Datos puros
 ## ORIGEN MIGRADO:
-##   - (completar: clase de combinaciones/jugadas en Domain of Fire / The Wheel)
+##   - `The Wheel: GrupoJugada` y `Jugada` (`logica_juego/jugadas.py`)
+##   - `Domain of Fire: Player.py` y `validaciones_jugada.py` (trío y seguidilla)
 ##  Responsabilidad:
 ##   Representa una combinación (trío o seguidilla) ya bajada sobre la mesa.
 ##   No valida si es legal: eso lo decide `MeldValidator`.
@@ -18,23 +19,23 @@ extends RefCounted
 
 
 # ----------------------------------------------------------------------------
-# CONSTANTES DE TIPO DE JUGADA Y MODO DEL AS
+# CONSTANTES DE TIPO (KIND) DE JUGADA Y MODO DEL AS
 # Se usa StringName (&"...") igual que en `MatchState` y `RoundState`.
 # Estos valores deben coincidir con los patrones de ronda de `rules_v1.json`
 # y con lo que devuelve `MeldValidator`.
 # ----------------------------------------------------------------------------
 
-const TYPE_TRIO := &"trio" # Tres (o más) cartas del mismo valor.
-const TYPE_STRAIGHT := &"straight" # Cartas consecutivas del mismo palo (seguidilla).
+const KIND_TRIO := &"TRIO" # Trío: cartas del mismo valor.
+const KIND_RUN := &"RUN" # Seguidilla: cartas consecutivas del mismo palo.
 
-const ACE_NONE := &"none" # No aplica (tríos y seguidillas sin As).
-const ACE_LOW := &"low" # El As cuenta como 1 (A-2-3-4).
-const ACE_HIGH := &"high" # El As cuenta como 14 (J-Q-K-A).
+const ACE_NONE := &"NONE" # No aplica (tríos y seguidillas sin As).
+const ACE_LOW := &"LOW" # El As cuenta como 1 (A-2-3-4).
+const ACE_HIGH := &"HIGH" # El As cuenta como 14 (J-Q-K-A).
 
 
 var id: StringName = &"" ## Identificador único de la jugada en la mesa (ej. "r1-m01").
 var owner_id: int = 0 ## ID del jugador que la bajó.
-var type: StringName = TYPE_TRIO ## Tipo de jugada (`TYPE_TRIO` o `TYPE_STRAIGHT`).
+var kind: StringName = KIND_TRIO ## Tipo de jugada (`KIND_TRIO` o `KIND_RUN`), igual que `ValidationResult.kind`.
 var cards: Array[CardInstance] = [] ## Cartas de la jugada, en el orden en que se muestran en la mesa.
 var ace_mode: StringName = ACE_NONE ## Cómo se interpretó el As (`ACE_LOW`, `ACE_HIGH` o `ACE_NONE`).
 
@@ -42,13 +43,13 @@ var ace_mode: StringName = ACE_NONE ## Cómo se interpretó el As (`ACE_LOW`, `A
 func _init(
 	p_id: StringName = &"",
 	p_owner_id: int = 0,
-	p_type: StringName = TYPE_TRIO,
+	p_kind: StringName = KIND_TRIO,
 	p_cards: Array[CardInstance] = [],
 	p_ace_mode: StringName = ACE_NONE
 ) -> void:
 	id = p_id
 	owner_id = p_owner_id
-	type = p_type
+	kind = p_kind
 	cards = p_cards.duplicate()
 	ace_mode = p_ace_mode
 
@@ -57,11 +58,11 @@ func _init(
 # Metodos de consulta y modificación
 # ----------------------------------------------------------------------------
 
-# Retorna los índices donde hay un comodín (se calcula al pedirlo: nunca queda desactualizado)
-func wildcard_positions() -> Array[int]:
+# Retorna los índices donde hay un joker (se calcula al pedirlo: nunca queda desactualizado)
+func joker_slots() -> Array[int]:
 	var positions: Array[int] = []
 	for i in range(cards.size()):
-		if cards[i].is_wildcard():
+		if cards[i].is_joker():
 			positions.append(i)
 	return positions
 
@@ -75,16 +76,16 @@ func replace_cards(ordered_cards: Array, new_ace_mode: StringName) -> void:
 # Valor de referencia del trío (el de su primera carta natural), o "" si no hay
 func trio_value() -> String:
 	for card in cards:
-		if not card.is_wildcard():
-			return card.base_value
+		if not card.is_joker():
+			return String(card.definition.rank)
 	return ""
 
 
 # Palo de la seguidilla (el de su primera carta natural), o "" si no hay
 func straight_suit() -> String:
 	for card in cards:
-		if not card.is_wildcard():
-			return card.suit
+		if not card.is_joker():
+			return String(card.definition.suit)
 	return ""
 
 
@@ -100,10 +101,10 @@ func to_view() -> Dictionary:
 	return {
 		"id": id,
 		"owner_id": owner_id,
-		"type": type,
+		"kind": kind,
 		"ace_mode": ace_mode,
-		"base_value": trio_value() if type == TYPE_TRIO else "",
-		"suit": straight_suit() if type == TYPE_STRAIGHT else "",
+		"base_value": trio_value() if kind == KIND_TRIO else "",
+		"suit": straight_suit() if kind == KIND_RUN else "",
 		"cards": cards_view,
 	}
 
@@ -116,7 +117,7 @@ func to_dict() -> Dictionary:
 	return {
 		"id": String(id),
 		"owner_id": owner_id,
-		"type": String(type),
+		"kind": String(kind),
 		"ace_mode": String(ace_mode),
 		"cards": cards_serialized,
 	}
@@ -132,7 +133,7 @@ static func from_dict(data: Dictionary, catalog: CardCatalog) -> Meld:
 	return Meld.new(
 		StringName(data.get("id", "")),
 		int(data.get("owner_id", 0)),
-		StringName(data.get("type", TYPE_TRIO)),
+		StringName(data.get("kind", KIND_TRIO)),
 		cards_restored,
 		StringName(data.get("ace_mode", ACE_NONE))
 	)

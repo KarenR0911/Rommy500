@@ -76,12 +76,30 @@ func place_discard(card: CardInstance) -> void:
 	discard_pile.append(card)
 
 
+## Abre el descarte inicial: roba una carta del mazo y la deja arriba del descarte.
+## Devuelve esa carta, o null si no quedaban cartas (lo usa MatchFactory al repartir).
+func open_discard() -> CardInstance:
+	var card := draw()
+	place_discard(card)
+	return card
+
+
 ## Retira y devuelve la carta superior del descarte, o null si está vacío.
 ## Quien la recibe debe hacer move_to con su nueva zona.
 func take_discard() -> CardInstance:
 	if discard_pile.is_empty():
 		return null
 	return discard_pile.pop_back()
+
+
+## Abre el descarte al empezar la ronda: roba una carta y la deja arriba del pozo.
+## Devuelve esa carta, o null si el mazo está vacío.
+func open_discard() -> CardInstance:
+	var card := draw()
+	if card == null:
+		return null
+	place_discard(card)
+	return card
 
 
 ## Pasa el descarte al mazo de robo dejando la carta superior, y baraja con semilla + 1.

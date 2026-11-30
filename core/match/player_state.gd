@@ -4,7 +4,8 @@ extends RefCounted
 ## CLASE: PlayerState (Equivalente en HTML: core/match/player_state.gd)
 ## CAPA: Datos puros
 ## ORIGEN MIGRADO:
-##   - (completar: clase de jugador en Domain of Fire / The Wheel)
+##   - `Domain of Fire: Player.py` (estado del jugador)
+##   - `The Wheel: Jugador` (`logica_juego/jugador.py`)
 ##  Responsabilidad:
 ##   Guarda todo lo de un jugador dentro de la partida: identidad, asiento, mano,
 ##   puntajes, si ya se bajó en la ronda y su estado de conexión/eliminación.
@@ -64,17 +65,19 @@ func reset_for_new_round() -> void:
 func hand_points() -> int:
 	var total_points: int = 0
 	for card in hand:
-		total_points += card.get_point_value()
+		total_points += card.points()
 	return total_points
 
 
-# Agrega una carta a la mano (ignora null)
+# Agrega una carta a la mano y la marca como suya (zona HAND, dueño = este jugador); ignora null
 func add_card(card: CardInstance) -> void:
 	if card != null:
+		card.move_to(CardInstance.ZONE_HAND, id)
 		hand.append(card)
 
 
-# Quita y retorna la carta con ese id, o null si no está en la mano
+# Quita y retorna la carta con ese id, o null si no está en la mano.
+# Quien la reciba (mesa, descarte) debe actualizar su zona con `move_to`.
 func remove_card(card_id: StringName) -> CardInstance:
 	var index := _index_of(card_id)
 	if index == -1:
@@ -90,7 +93,7 @@ func has_card(card_id: StringName) -> bool:
 # Posición de la carta en la mano, o -1 si no está
 func _index_of(card_id: StringName) -> int:
 	for i in range(hand.size()):
-		if hand[i].card_id == card_id:
+		if hand[i].instance_id == card_id:
 			return i
 	return -1
 
