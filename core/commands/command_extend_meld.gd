@@ -109,7 +109,7 @@ func execute(state: MatchState) -> bool:
 	for card_id in extra_card_ids:
 		var removed := player.remove_card(card_id)
 		if removed != null:
-			removed.move_to(CardInstance.ZONE_TABLE, meld.owner_id)
+			removed.move_to(CardInstance.ZONE_MELD, meld.owner_id)
 			added_views.append(removed.to_view())
 
 	meld.replace_cards(ordered_cards, new_ace_mode)

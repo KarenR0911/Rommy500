@@ -1,15 +1,16 @@
 class_name CommandPassTurn
 extends Command
 ##
-## Registra que un jugador rechaza la oferta de compra del descarte durante la
-## ventana de robo/subasta (`PHASE_DRAW`) o cede su turno en la secuencia.
+## Registra que un jugador rechaza la opción de compra del descarte durante la
+## ventana de robo/subasta (`PHASE_DRAW`) o cede su oportunidad en la secuencia.
 ##
 ## Al ejecutarse:
-## - Verifica que exista una ronda activa (`STATUS_PLAYING`) y que el jugador
-##   esté habilitado para jugar (`PlayerState.can_play()`).
-## - Si rechaza la compra del descarte (`REASON_DISCARD_REJECTED`), exige que la
-##   ronda siga en `PHASE_DRAW` y que no sea el jugador activo del turno.
-## - Si cede el turno (`REASON_YIELD_TURN`), exige `MatchState.can_act(player_id)`
+## - Verifica que haya una ronda activa en curso (`STATUS_PLAYING`) y que el
+##   jugador exista y pueda jugar (`PlayerState.can_play()`).
+## - Si el motivo es rechazo de compra (`&"discard_rejected"`), exige que la ronda
+##   siga en `PHASE_DRAW` y que no sea el jugador del turno actual (quien toma
+##   gratis con `CommandTakeDiscard`).
+## - Si es cesión de turno (`&"yield_turn"`), exige turno activo (`MatchState.can_act`)
 ##   y avanza la secuencia con `RoundState.next_turn(state.playable_ids())`.
 ## - Reporta el evento de dominio correspondiente hacia `RulesEngine` / `MatchService`.
 ##
@@ -74,4 +75,16 @@ func execute(state: MatchState) -> bool:
 	if reason == REASON_YIELD_TURN:
 		var next_player_id := round_state.next_turn(state.playable_ids())
 		result_data["next_player_id"] = next_player_id
-		generated_events.append(Events.create(Events.TURN_CHANGED
+		generated_events.append(Events.create(Events.TURN_CHANGED, {
+			"previous_player_id": player_id,
+			"current_player_id": next_player_id,
+			"phase": round_state.phase,
+			"reason": String(reason),
+		}))
+	else:
+		generated_events.append(Events.create(&"DISCARD_PASS", {
+			"player_id": player_id,
+			"reason": String(reason),
+		}))
+
+	return true

@@ -98,7 +98,7 @@ func execute(state: MatchState) -> bool:
 	for card_id in selected_card_ids:
 		var removed := player.remove_card(card_id)
 		if removed != null:
-			removed.move_to(CardInstance.ZONE_TABLE, player_id)
+			removed.move_to(CardInstance.ZONE_MELD, player_id)
 
 	# Construye cada Meld puro y lo registra en la mesa única de RoundState
 	var created_melds: Array[Meld] = []

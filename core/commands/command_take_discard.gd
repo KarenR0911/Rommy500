@@ -13,7 +13,7 @@ extends Command
 ## Trabaja sobre `MatchState`, `RoundState`, `PlayerState`, `DeckState` y `CardInstance`.
 
 ## Eventos generados al aplicar el comando (leídos por el motor tras ejecutar).
-var generated_events: Array[Dictionary] = []
+
 
 
 # --- Validación ---

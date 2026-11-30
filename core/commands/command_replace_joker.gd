@@ -95,7 +95,7 @@ func execute(state: MatchState) -> bool:
 
 	# Extrae la carta natural de la mano y la coloca en la mesa
 	var used_card := player.remove_card(replacement_card_id)
-	used_card.move_to(CardInstance.ZONE_TABLE, meld.owner_id)
+	used_card.move_to(CardInstance.ZONE_MELD, meld.owner_id)
 
 	# Pasa el comodín liberado de la mesa a la mano del jugador
 	stolen_joker.move_to(CardInstance.ZONE_HAND, player_id)
