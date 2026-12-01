@@ -1,0 +1,119 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://ui/screens/local_setup/local_setup.gd" id="1_setup"]
+[ext_resource type="PackedScene" path="res://ui/components/game_button.tscn" id="2_gbtn"]
+
+[node name="LocalSetup" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_setup")
+
+[node name="Bg" type="TextureRect" parent="."]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+expand_mode = 1
+stretch_mode = 6
+
+[node name="Logo" type="TextureRect" parent="."]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(400, 180)
+layout_mode = 1
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -200.0
+offset_top = 28.0
+offset_right = 200.0
+offset_bottom = 208.0
+grow_horizontal = 2
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Center" type="CenterContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Panel" type="VBoxContainer" parent="Center"]
+custom_minimum_size = Vector2(420, 0)
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Title" type="Label" parent="Center/Panel"]
+layout_mode = 2
+text = "PARTIDA LOCAL"
+horizontal_alignment = 1
+theme_override_font_sizes/font_size = 28
+
+[node name="CountRow" type="HBoxContainer" parent="Center/Panel"]
+layout_mode = 2
+alignment = 1
+
+[node name="CountLabel" type="Label" parent="Center/Panel/CountRow"]
+layout_mode = 2
+text = "Jugadores:"
+
+[node name="PlayerCountOption" type="OptionButton" parent="Center/Panel/CountRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(180, 36)
+layout_mode = 2
+
+[node name="NamesBox" type="VBoxContainer" parent="Center/Panel"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="Name1" type="LineEdit" parent="Center/Panel/NamesBox"]
+layout_mode = 2
+placeholder_text = "Jugador 1"
+max_length = 20
+
+[node name="Name2" type="LineEdit" parent="Center/Panel/NamesBox"]
+layout_mode = 2
+placeholder_text = "Jugador 2"
+max_length = 20
+
+[node name="Name3" type="LineEdit" parent="Center/Panel/NamesBox"]
+layout_mode = 2
+placeholder_text = "Jugador 3"
+max_length = 20
+
+[node name="Name4" type="LineEdit" parent="Center/Panel/NamesBox"]
+layout_mode = 2
+placeholder_text = "Jugador 4"
+max_length = 20
+
+[node name="Name5" type="LineEdit" parent="Center/Panel/NamesBox"]
+layout_mode = 2
+placeholder_text = "Jugador 5"
+max_length = 20
+
+[node name="Name6" type="LineEdit" parent="Center/Panel/NamesBox"]
+layout_mode = 2
+placeholder_text = "Jugador 6"
+max_length = 20
+
+[node name="Buttons" type="VBoxContainer" parent="Center/Panel"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="BtnStart" parent="Center/Panel/Buttons" instance=ExtResource("2_gbtn")]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="BtnBack" parent="Center/Panel/Buttons" instance=ExtResource("2_gbtn")]
+unique_name_in_owner = true
+layout_mode = 2

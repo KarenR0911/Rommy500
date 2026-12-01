@@ -40,15 +40,21 @@ func validate(cards: Array[CardInstance], expected_kind: StringName = &"") -> Va
 	return ValidationResult.fail(ValidationResult.NOT_A_MELD, "El grupo de cartas no forma ni un trío ni una seguidilla válida.")
 
 
-## Trío: mínimo trio_min_cards cartas naturales del mismo valor (el palo no importa),
-## con hasta max_jokers_trio joker y al menos min_naturals naturales. Si
-## joker_must_be_interior, el joker no puede ir en un extremo.
+## Trío: exactamente trio_min_cards..trio_max_cards cartas naturales del mismo
+## valor (el palo no importa), con hasta max_jokers_trio joker y al menos
+## min_naturals naturales. Si joker_must_be_interior, el joker no puede ir en un
+## extremo. En la v1 el tamaño es exacto: 3 cartas.
 func validate_trio(cards: Array[CardInstance]) -> ValidationResult:
 	var base := _check_cards(cards)
 	if not base.ok:
 		return base
-	if cards.size() < config.trio_min_cards:
-		return ValidationResult.fail(ValidationResult.WRONG_SIZE, "Un trío requiere al menos %d cartas." % config.trio_min_cards)
+	if cards.size() < config.trio_min_cards or cards.size() > config.trio_max_cards:
+		if config.trio_min_cards == config.trio_max_cards:
+			return ValidationResult.fail(ValidationResult.WRONG_SIZE, "Un trío debe tener exactamente %d cartas." % config.trio_min_cards)
+		return ValidationResult.fail(
+			ValidationResult.WRONG_SIZE,
+			"Un trío debe tener entre %d y %d cartas." % [config.trio_min_cards, config.trio_max_cards]
+		)
 
 	var jokers := _joker_slots(cards)
 	if jokers.size() > config.max_jokers_trio:
@@ -71,17 +77,23 @@ func validate_trio(cards: Array[CardInstance]) -> ValidationResult:
 	return ValidationResult.success(RulesConfig.KIND_TRIO, jokers, &"NONE")
 
 
-## Seguidilla: mínimo run_min_cards cartas consecutivas del mismo palo siguiendo
-## config.sequence_ranks. El As solo puede ir al inicio (bajo) o al final (alto),
-## nunca en medio ni dando la vuelta (Q-K-A-2 es inválido). Los jokers ocupan el
-## lugar de una carta faltante y, si joker_must_be_interior, van entre naturales.
-## El resultado trae ace_mode: LOW, HIGH, BOTH (As en ambos extremos) o NONE.
+## Seguidilla: exactamente run_min_cards..run_max_cards cartas consecutivas del
+## mismo palo siguiendo config.sequence_ranks. El As solo puede ir al inicio
+## (bajo) o al final (alto), nunca en medio, dando la vuelta (Q-K-A-2) ni en los
+## dos extremos a la vez. Los jokers ocupan el lugar de una carta faltante y, si
+## joker_must_be_interior, van entre naturales y sin quedar pegados entre sí.
+## El resultado trae ace_mode: LOW, HIGH o NONE.
 func validate_run(cards: Array[CardInstance]) -> ValidationResult:
 	var base := _check_cards(cards)
 	if not base.ok:
 		return base
-	if cards.size() < config.run_min_cards:
-		return ValidationResult.fail(ValidationResult.WRONG_SIZE, "Una seguidilla requiere al menos %d cartas." % config.run_min_cards)
+	if cards.size() < config.run_min_cards or cards.size() > config.run_max_cards:
+		if config.run_min_cards == config.run_max_cards:
+			return ValidationResult.fail(ValidationResult.WRONG_SIZE, "Una seguidilla debe tener exactamente %d cartas." % config.run_min_cards)
+		return ValidationResult.fail(
+			ValidationResult.WRONG_SIZE,
+			"Una seguidilla debe tener entre %d y %d cartas." % [config.run_min_cards, config.run_max_cards]
+		)
 
 	var jokers := _joker_slots(cards)
 	if cards.size() - jokers.size() < config.min_naturals:
@@ -109,15 +121,27 @@ func validate_run(cards: Array[CardInstance]) -> ValidationResult:
 
 	var low_ace := not cards[0].is_joker() and cards[0].definition.rank == &"A" and start == 0
 	var high_ace := not cards[cards.size() - 1].is_joker() and cards[cards.size() - 1].definition.rank == &"A" and start + cards.size() - 1 == path.size() - 1
-	var ace_mode := &"NONE"
 	if low_ace and high_ace:
-		ace_mode = &"BOTH"
-	elif low_ace:
+		return ValidationResult.fail(
+			ValidationResult.NOT_CONSECUTIVE,
+			"El As no puede usarse como bajo y alto al mismo tiempo."
+		)
+
+	var ace_mode := &"NONE"
+	if low_ace:
 		ace_mode = &"LOW"
 	elif high_ace:
 		ace_mode = &"HIGH"
 
 	return ValidationResult.success(RulesConfig.KIND_RUN, jokers, ace_mode)
+
+
+## Valor natural del trío (el de su primera carta no joker), o &"" si no hay.
+func trio_rank(cards: Array[CardInstance]) -> StringName:
+	for card in cards:
+		if card != null and not card.is_joker():
+			return card.definition.rank
+	return &""
 
 
 ## ¿Se pueden pegar `extra_cards` a la jugada? Se arma el grupo completo (al final o
@@ -278,7 +302,7 @@ func _find_run_start(cards: Array[CardInstance], path: Array[StringName]) -> int
 	return -1
 
 
-# Reparte `remaining` en bloques de 3 o más cartas; cada bloque debe poder ordenarse como jugada válida
+# Reparte `remaining` en bloques de 3 o 4 cartas; cada bloque debe poder ordenarse como jugada válida
 func _split(remaining: Array[CardInstance], chosen: Array, results: Array, max_results: int) -> void:
 	if results.size() >= max_results:
 		return

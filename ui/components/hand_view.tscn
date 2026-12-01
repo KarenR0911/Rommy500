@@ -1,6 +1,6 @@
 [gd_scene format=3 uid="uid://bk55w5j6b7q7h"]
 
-[ext_resource type="Script" uid="uid://d3ognne7425yp" path="res://hand_view.gd" id="1_b7107"]
+[ext_resource type="Script" path="res://ui/components/hand_view.gd" id="1_b7107"]
 
 [node name="Handview" type="HBoxContainer" unique_id=1891218524]
 anchors_preset = 7

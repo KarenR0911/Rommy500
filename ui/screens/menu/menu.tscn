@@ -127,9 +127,9 @@ vertical_alignment = 1
 [node name="texto" type="Label" parent="ModalReglas/Caja" unique_id=2095774680]
 custom_minimum_size = Vector2(0, 190)
 layout_mode = 2
-text = "Formá un trío de 3 cartas del mismo valor
-y una seguidilla de 4 cartas consecutivas del mismo palo.
-Máximo 1 joker por jugada.
+text = "Formá un trío exacto de 3 cartas del mismo valor
+y una seguidilla exacta de 4 cartas consecutivas del mismo palo.
+Los jokers son válidos, pero no pueden ir seguidos ni en los extremos.
 
 Puntaje: 2 a 9 = 5; 10, J, Q, K = 10; As = 15; Joker = 25.
 Al llegar a 500 puntos quedás eliminado."

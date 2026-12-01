@@ -1,0 +1,256 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://ui/screens/network_lobby/network_lobby.gd" id="1_net"]
+
+[node name="NetworkLobby" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_net")
+
+[node name="Bg" type="TextureRect" parent="."]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+expand_mode = 1
+stretch_mode = 6
+
+[node name="Logo" type="TextureRect" parent="."]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(120, 54)
+layout_mode = 0
+offset_left = 20.0
+offset_top = 18.0
+offset_right = 140.0
+offset_bottom = 72.0
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Margin" type="MarginContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 24
+theme_override_constants/margin_top = 18
+theme_override_constants/margin_right = 24
+theme_override_constants/margin_bottom = 18
+
+[node name="Layout" type="VBoxContainer" parent="Margin"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="TopBar" type="HBoxContainer" parent="Margin/Layout"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="BackButton" type="Button" parent="Margin/Layout/TopBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(100, 38)
+layout_mode = 2
+text = "VOLVER"
+
+[node name="Title" type="Label" parent="Margin/Layout/TopBar"]
+layout_mode = 2
+text = "SALA LAN"
+theme_override_font_sizes/font_size = 24
+vertical_alignment = 1
+
+[node name="StatusLabel" type="Label" parent="Margin/Layout/TopBar"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Sin conexión."
+horizontal_alignment = 2
+vertical_alignment = 1
+autowrap_mode = 2
+
+[node name="ConnectRow" type="HBoxContainer" parent="Margin/Layout"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="ServerLabel" type="Label" parent="Margin/Layout/ConnectRow"]
+layout_mode = 2
+text = "Servidor:"
+
+[node name="ServerUrl" type="LineEdit" parent="Margin/Layout/ConnectRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(300, 36)
+layout_mode = 2
+size_flags_horizontal = 3
+placeholder_text = "ws://192.168.1.10:8765/ws"
+
+[node name="PlayerLabel" type="Label" parent="Margin/Layout/ConnectRow"]
+layout_mode = 2
+text = "Jugador:"
+
+[node name="PlayerName" type="LineEdit" parent="Margin/Layout/ConnectRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(170, 36)
+layout_mode = 2
+placeholder_text = "Tu nombre"
+max_length = 20
+
+[node name="ConnectButton" type="Button" parent="Margin/Layout/ConnectRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(120, 36)
+layout_mode = 2
+text = "CONECTAR"
+
+[node name="Body" type="HBoxContainer" parent="Margin/Layout"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 18
+
+[node name="Left" type="VBoxContainer" parent="Margin/Layout/Body"]
+custom_minimum_size = Vector2(360, 0)
+layout_mode = 2
+theme_override_constants/separation = 7
+
+[node name="CreateTitle" type="Label" parent="Margin/Layout/Body/Left"]
+layout_mode = 2
+text = "CREAR SALA"
+theme_override_font_sizes/font_size = 18
+
+[node name="RoomName" type="LineEdit" parent="Margin/Layout/Body/Left"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+placeholder_text = "Nombre de la sala"
+max_length = 20
+
+[node name="MaxPlayers" type="OptionButton" parent="Margin/Layout/Body/Left"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+
+[node name="RoomPassword" type="LineEdit" parent="Margin/Layout/Body/Left"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+placeholder_text = "Contraseña (opcional)"
+secret = true
+max_length = 32
+
+[node name="CreateButton" type="Button" parent="Margin/Layout/Body/Left"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+text = "CREAR SALA"
+
+[node name="Separator1" type="HSeparator" parent="Margin/Layout/Body/Left"]
+layout_mode = 2
+
+[node name="JoinTitle" type="Label" parent="Margin/Layout/Body/Left"]
+layout_mode = 2
+text = "UNIRSE A SALA"
+theme_override_font_sizes/font_size = 18
+
+[node name="JoinCode" type="LineEdit" parent="Margin/Layout/Body/Left"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+placeholder_text = "Código de 6 caracteres"
+max_length = 6
+
+[node name="JoinPassword" type="LineEdit" parent="Margin/Layout/Body/Left"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+placeholder_text = "Contraseña (opcional)"
+secret = true
+max_length = 32
+
+[node name="JoinButton" type="Button" parent="Margin/Layout/Body/Left"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+text = "UNIRSE"
+
+[node name="Separator2" type="HSeparator" parent="Margin/Layout/Body/Left"]
+layout_mode = 2
+
+[node name="RoomsRow" type="HBoxContainer" parent="Margin/Layout/Body/Left"]
+layout_mode = 2
+
+[node name="RoomsTitle" type="Label" parent="Margin/Layout/Body/Left/RoomsRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "SALAS DISPONIBLES"
+
+[node name="RefreshButton" type="Button" parent="Margin/Layout/Body/Left/RoomsRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(90, 32)
+layout_mode = 2
+text = "ACTUALIZAR"
+
+[node name="RoomList" type="ItemList" parent="Margin/Layout/Body/Left"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 140)
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="Right" type="VBoxContainer" parent="Margin/Layout/Body"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 8
+
+[node name="RoomInfo" type="Label" parent="Margin/Layout/Body/Right"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 34)
+layout_mode = 2
+text = "SIN SALA"
+theme_override_font_sizes/font_size = 20
+autowrap_mode = 2
+
+[node name="PlayersTitle" type="Label" parent="Margin/Layout/Body/Right"]
+layout_mode = 2
+text = "JUGADORES"
+
+[node name="PlayersScroll" type="ScrollContainer" parent="Margin/Layout/Body/Right"]
+custom_minimum_size = Vector2(0, 180)
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="PlayersBox" type="VBoxContainer" parent="Margin/Layout/Body/Right/PlayersScroll"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 6
+
+[node name="RoomActions" type="HBoxContainer" parent="Margin/Layout/Body/Right"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="ReadyButton" type="Button" parent="Margin/Layout/Body/Right/RoomActions"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(130, 40)
+layout_mode = 2
+text = "LISTO"
+
+[node name="StartButton" type="Button" parent="Margin/Layout/Body/Right/RoomActions"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(130, 40)
+layout_mode = 2
+text = "INICIAR"
+
+[node name="LeaveButton" type="Button" parent="Margin/Layout/Body/Right/RoomActions"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(130, 40)
+layout_mode = 2
+text = "SALIR DE SALA"
+
+[node name="Hint" type="Label" parent="Margin/Layout/Body/Right"]
+layout_mode = 2
+text = "El host inicia cuando todos estén listos. En esta entrega el servidor acepta el lobby y responde WAITING_ENGINE al iniciar; el acople del motor LAN es la siguiente fase."
+autowrap_mode = 2

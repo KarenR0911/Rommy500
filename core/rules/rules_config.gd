@@ -25,12 +25,16 @@ var cycle_rounds: int = 4
 var allow_discard_purchase: bool = true
 
 # --- Tríos y seguidillas -------------------------------------------------------
+## La v1 usa tamaños exactos: un trío son 3 cartas y una seguidilla son 4.
 var trio_min_cards: int = 3
+var trio_max_cards: int = 3
 var run_min_cards: int = 4
+var run_max_cards: int = 4
 ## Mínimo de cartas naturales (no joker) en cualquier jugada.
 var min_naturals: int = 2
 var max_jokers_trio: int = 1
-## Máximo de jokers en una seguidilla (-1 = sin límite; solo los limita el intercalado).
+## Máximo de jokers en una seguidilla (-1 = sin límite; igual no pueden ir
+## en los extremos ni pegados a otro joker).
 var max_jokers_run: int = -1
 ## True: el joker no puede ir en los extremos ni pegado a otro joker.
 var joker_must_be_interior: bool = true
@@ -49,8 +53,8 @@ var points: Dictionary = {
 
 ## Cantidad de mazos según jugadores: se usa la primera fila cuyo max_players alcance.
 var deck_counts: Array[Dictionary] = [
-	{"max_players": 3, "decks": 3},
-	{"max_players": 6, "decks": 4},
+	{"max_players": 3, "decks": 2},
+	{"max_players": 6, "decks": 3},
 	{"max_players": 9, "decks": 5},
 	{"max_players": 11, "decks": 6},
 ]
@@ -60,9 +64,9 @@ var deck_counts: Array[Dictionary] = [
 ## jugadas y, además, todo se baja de una vez (sin bajarse por partes ni descarte
 ## intermedio). Toda jugada cuyo tipo no esté en `pattern` se rechaza.
 var rounds: Dictionary = {
-	1: {"pattern": [KIND_TRIO, KIND_RUN], "min_cards": 7, "max_cards": 0, "exact": false},
-	2: {"pattern": [KIND_RUN, KIND_RUN], "min_cards": 8, "max_cards": 14, "exact": false},
-	3: {"pattern": [KIND_TRIO, KIND_TRIO, KIND_TRIO], "min_cards": 9, "max_cards": 0, "exact": false},
+	1: {"pattern": [KIND_TRIO, KIND_RUN], "min_cards": 7, "max_cards": 7, "exact": false},
+	2: {"pattern": [KIND_RUN, KIND_RUN], "min_cards": 8, "max_cards": 8, "exact": false},
+	3: {"pattern": [KIND_TRIO, KIND_TRIO, KIND_TRIO], "min_cards": 9, "max_cards": 9, "exact": false},
 	4: {"pattern": [KIND_TRIO, KIND_TRIO, KIND_RUN], "min_cards": 10, "max_cards": 10, "exact": true},
 }
 

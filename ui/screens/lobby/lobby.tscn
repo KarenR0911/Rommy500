@@ -57,6 +57,10 @@ theme_override_constants/separation = 16
 unique_name_in_owner = true
 layout_mode = 2
 
+[node name="BtnLocal" parent="Centro/PanelBotones" instance=ExtResource("2_gbtn")]
+unique_name_in_owner = true
+layout_mode = 2
+
 [node name="BtnUnirse" parent="Centro/PanelBotones" instance=ExtResource("2_gbtn")]
 unique_name_in_owner = true
 layout_mode = 2

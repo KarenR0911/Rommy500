@@ -1,35 +1,67 @@
 class_name HandView
 extends HBoxContainer
+## ui/components/hand_view.gd
+## Muestra la mano del jugador en turno y mantiene la selección local.
+## No conoce reglas: solo devuelve los instance_id que la mesa quiera usar.
 
-signal seleccion_cambiada(cartas_seleccionadas: Array)
+signal selection_changed(selected_ids: Array)
 
-@export var escena_carta: PackedScene
+@export var card_scene: PackedScene = preload("res://ui/components/card_view.tscn")
+@export var card_size: Vector2 = Vector2(86, 122)
 
-var cartas_en_mano: Array = []
-var cartas_seleccionadas: Array = []
+var _card_nodes: Dictionary = {}
+var _selected_ids: Array[StringName] = []
 
-func actualizar_mano(datos_cartas: Array) -> void:
-	limpiar_mano()
-	cartas_en_mano = datos_cartas
-	
-	for dato_carta in datos_cartas:
-		if escena_carta:
-			var carta_nodo = escena_carta.instantiate()
-			add_child(carta_nodo)
-			if carta_nodo.has_method("configurar"):
-				carta_nodo.configurar(dato_carta)
-			if carta_nodo.has_signal("carta_presionada"):
-				carta_nodo.carta_presionada.connect(_al_presionar_carta)
 
-func limpiar_mano() -> void:
-	cartas_seleccionadas.clear()
-	for hijo in get_children():
-		hijo.queue_free()
+func show_hand(cards: Array) -> void:
+	clear_hand()
+	for raw_card in cards:
+		if not (raw_card is Dictionary):
+			continue
+		var card_data: Dictionary = raw_card
+		var card_id := StringName(str(card_data.get("instance_id", "")))
+		if card_id == &"":
+			continue
 
-func _al_presionar_carta(carta_nodo) -> void:
-	if carta_nodo in cartas_seleccionadas:
-		cartas_seleccionadas.erase(carta_nodo)
+		var node: CardView = card_scene.instantiate()
+		add_child(node)
+		node.custom_minimum_size = card_size
+		node.setup(card_id, CardArt.front_texture(card_data), true)
+		node.tooltip_text = str(card_data.get("short_label", String(card_id)))
+		node.clicked.connect(_on_card_clicked)
+		_card_nodes[card_id] = node
+
+
+func clear_hand() -> void:
+	_card_nodes.clear()
+	_selected_ids.clear()
+	for child in get_children():
+		child.queue_free()
+
+
+func clear_selection() -> void:
+	_selected_ids.clear()
+	for node in _card_nodes.values():
+		if node != null:
+			node.set_selected(false)
+	_emit_selection()
+
+
+func selected_ids() -> Array[StringName]:
+	return _selected_ids.duplicate()
+
+
+func _on_card_clicked(card_id: StringName) -> void:
+	if _selected_ids.has(card_id):
+		_selected_ids.erase(card_id)
 	else:
-		cartas_seleccionadas.append(carta_nodo)
-	seleccion_cambiada.emit(cartas_seleccionadas)
-	
+		_selected_ids.append(card_id)
+
+	var node: CardView = _card_nodes.get(card_id, null)
+	if node != null:
+		node.set_selected(_selected_ids.has(card_id))
+	_emit_selection()
+
+
+func _emit_selection() -> void:
+	selection_changed.emit(_selected_ids.duplicate())

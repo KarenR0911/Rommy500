@@ -19,13 +19,16 @@ config/features=PackedStringArray("4.7", "GL Compatibility")
 GameConfig="*uid://bljmq00nyj071"
 SkinManager="*uid://b0euj2y6wmjei"
 AudioManager="*uid://drglgokw5ghi8"
+NetworkManager="*res://autoload/network_manager.gd"
 
 [display]
 
 window/size/viewport_width=1280
 window/size/viewport_height=720
-window/size/resizable=false
-window/stretch/aspect="ignore"
+window/size/window_width_override=1280
+window/size/window_height_override=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
 
 [physics]
 

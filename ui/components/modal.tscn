@@ -1,6 +1,6 @@
 [gd_scene format=3 uid="uid://dvs5vvsmeo6ln"]
 
-[ext_resource type="Script" uid="uid://5ydh5oyc8m84" path="res://Scripts/modal.gd" id="1_6g7tg"]
+[ext_resource type="Script" path="res://ui/components/modal.gd" id="1_6g7tg"]
 
 [node name="Modal" type="Control" unique_id=1451247563]
 layout_mode = 3

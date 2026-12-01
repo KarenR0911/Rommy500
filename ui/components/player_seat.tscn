@@ -1,6 +1,6 @@
 [gd_scene format=3 uid="uid://chifqooro2c6w"]
 
-[ext_resource type="Script" uid="uid://73cge2fwpv0n" path="res://Scripts/player_seat.gd" id="1_76crx"]
+[ext_resource type="Script" path="res://ui/components/player_seat.gd" id="1_76crx"]
 
 [node name="PlayerSeat" type="Control" unique_id=164280478]
 layout_mode = 3

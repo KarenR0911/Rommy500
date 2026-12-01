@@ -31,6 +31,7 @@ const MELD_NOT_EXTENDABLE := &"MELD_NOT_EXTENDABLE"
 const MUST_BE_DOWN := &"MUST_BE_DOWN"
 const ALREADY_DOWN := &"ALREADY_DOWN"
 const REQUIREMENT_NOT_MET := &"REQUIREMENT_NOT_MET"
+const DUPLICATE_TRIO_VALUE := &"DUPLICATE_TRIO_VALUE"
 const DISCARD_TAKEN_CARD := &"DISCARD_TAKEN_CARD"
 const MUST_CLOSE_HAND := &"MUST_CLOSE_HAND"
 const PURCHASE_NOT_ALLOWED := &"PURCHASE_NOT_ALLOWED"
@@ -46,7 +47,7 @@ var message: String = ""
 var kind: StringName = &"NONE"
 ## Posiciones (índices en la lista de cartas) ocupadas por jokers.
 var joker_slots: Array[int] = []
-## Cómo se usó el As en una seguidilla: &"NONE", &"LOW", &"HIGH" o &"BOTH".
+## Cómo se usó el As en una seguidilla: &"NONE", &"LOW" o &"HIGH".
 var ace_mode: StringName = &"NONE"
 
 

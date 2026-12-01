@@ -43,6 +43,7 @@ func check_initial_meld(round_number: int, melds_cards: Array, is_final_duel: bo
 	var max_cards: int = rule["max_cards"]
 
 	var counts := {RulesConfig.KIND_TRIO: 0, RulesConfig.KIND_RUN: 0}
+	var trio_values: Dictionary = {}
 	var total_cards := 0
 
 	for group in melds_cards:
@@ -60,6 +61,14 @@ func check_initial_meld(round_number: int, melds_cards: Array, is_final_duel: bo
 				ValidationResult.REQUIREMENT_NOT_MET,
 				"Esta ronda solo admite %s." % describe(round_number, is_final_duel)
 			)
+		if result.kind == RulesConfig.KIND_TRIO:
+			var rank := validator.trio_rank(typed_group)
+			if trio_values.has(rank):
+				return ValidationResult.fail(
+					ValidationResult.DUPLICATE_TRIO_VALUE,
+					"Los tríos de la ronda deben tener valores distintos (repetiste %s)." % String(rank)
+				)
+			trio_values[rank] = true
 		counts[result.kind] += 1
 
 	var needed_trios := pattern.count(RulesConfig.KIND_TRIO)
