@@ -1,18 +1,17 @@
 class_name CommandPassTurn
 extends Command
 ##
-## Registra que un jugador rechaza la opción de compra del descarte durante la
-## ventana de robo/subasta (`PHASE_DRAW`) o cede su oportunidad en la secuencia.
+## Dos formas de "pasar":
+## - `REASON_DISCARD_REJECTED`: un jugador (que no está en turno) rechaza comprar el
+##   descarte durante `PHASE_DRAW`. Queda anotado en `RoundState.discard_passed_ids`;
+##   cuando todos los que juegan antes que un comprador lo rechazan, ese comprador
+##   obtiene el permiso de `CommandBuyDiscard`.
+## - `REASON_YIELD_TURN`: el jugador en turno cede el turno sin descartar. Solo se
+##   permite después de robar (`PHASE_ACTION`) y en Rommy 500 / duelo final, donde no
+##   se puede descartar si no se cierra la mano.
 ##
-## Al ejecutarse:
-## - Verifica que haya una ronda activa en curso (`STATUS_PLAYING`) y que el
-##   jugador exista y pueda jugar (`PlayerState.can_play()`).
-## - Si el motivo es rechazo de compra (`&"discard_rejected"`), exige que la ronda
-##   siga en `PHASE_DRAW` y que no sea el jugador del turno actual (quien toma
-##   gratis con `CommandTakeDiscard`).
-## - Si es cesión de turno (`&"yield_turn"`), exige turno activo (`MatchState.can_act`)
-##   y avanza la secuencia con `RoundState.next_turn(state.playable_ids())`.
-## - Reporta el evento de dominio correspondiente hacia `RulesEngine` / `MatchService`.
+## Al ejecutarse reporta `Events.DISCARD_PASSED` o, al ceder el turno, los eventos de
+## `RulesEngine.end_turn` (`Events.TURN_CHANGED`, o el fin de ronda si nadie puede jugar).
 ##
 ## Trabaja sobre `MatchState`, `RoundState` y `PlayerState`.
 
@@ -47,10 +46,23 @@ func can_execute(state: MatchState) -> bool:
 		if round_state.current_player_id() == player_id:
 			result_message = "Es tu turno; debes robar del mazo o tomar el descarte."
 			return false
+		if round_state.discard_passed_ids.has(player_id):
+			result_message = "Ya rechazaste este descarte."
+			return false
 		return true
+
+	if reason != REASON_YIELD_TURN:
+		result_message = "Motivo de pase desconocido."
+		return false
 
 	if not state.can_act(player_id):
 		result_message = "No es tu turno para ceder el paso."
+		return false
+	if round_state.phase != RoundState.PHASE_ACTION:
+		result_message = "Primero debes robar una carta."
+		return false
+	if not rules().is_all_at_once(state):
+		result_message = "Solo puedes ceder el turno en Rommy 500; en las demás rondas debes descartar."
 		return false
 
 	return true
@@ -73,16 +85,11 @@ func execute(state: MatchState) -> bool:
 	result_message = "%s pasó su opción." % player.name
 
 	if reason == REASON_YIELD_TURN:
-		var next_player_id := round_state.next_turn(state.playable_ids())
-		result_data["next_player_id"] = next_player_id
-		generated_events.append(Events.create(Events.TURN_CHANGED, {
-			"previous_player_id": player_id,
-			"current_player_id": next_player_id,
-			"phase": round_state.phase,
-			"reason": String(reason),
-		}))
+		generated_events.append_array(rules().end_turn(state))
+		result_data["next_player_id"] = round_state.current_player_id()
 	else:
-		generated_events.append(Events.create(&"DISCARD_PASS", {
+		round_state.discard_passed_ids.append(player_id)
+		generated_events.append(Events.create(Events.DISCARD_PASSED, {
 			"player_id": player_id,
 			"reason": String(reason),
 		}))

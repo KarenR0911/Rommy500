@@ -1,19 +1,18 @@
 class_name CommandReplaceJoker
 extends Command
 ##
-## Recupera un comodín (`JOKER`) desde una jugada bajada en la mesa (`RoundState.table`)
-## y lo lleva a la mano del jugador usando:
-## 1) La carta natural exacta cuyo puesto ocupaba el comodín (ej. 6♦ en 4♦-5♦-JOKER-7♦), o
-## 2) La carta consecutiva del extremo opuesto si el comodín estaba en un extremo libre
-##    de una seguidilla (ej. 6♦ frente a JOKER(2♦)-3♦-4♦-5♦ -> queda 3♦-4♦-5♦-6♦ válida).
+## Recupera un comodín (`JOKER`) de una jugada bajada en la mesa (`RoundState.table`)
+## poniendo en su lugar la carta natural que el comodín representaba
+## (ej. 6♦ en 4♦-5♦-JOKER-7♦). El comodín pasa a la mano del jugador.
 ##
 ## Al ejecutarse:
-## - Verifica turno activo, fase `PHASE_ACTION`, jugador ya bajado (`PlayerState.is_down`)
+## - Verifica turno activo, `PHASE_ACTION`, jugador ya bajado (`PlayerState.is_down`)
 ##   y que la carta de reemplazo sea natural y esté en su mano.
-## - Localiza el `Meld` por `meld_id` en `RoundState.table` y valida la sustitución
-##   con `MeldValidator`.
-## - Intercambia las zonas (`ZONE_HAND` <-> `ZONE_TABLE`), reordena el `Meld` mediante
-##   `Meld.replace_cards()` y reporta el evento de reemplazo.
+## - Localiza el `Meld` por `meld_id` y comprueba con
+##   `MeldValidator.joker_replacement` que la carta encaje en el puesto de un joker.
+## - Pasa la carta natural a `CardInstance.ZONE_MELD` y el comodín a la mano
+##   (`PlayerState.add_card`), y reordena el `Meld` con `Meld.replace_cards()`.
+## - Reporta `Events.JOKER_REPLACED`.
 ##
 ## Trabaja sobre `MatchState`, `RoundState`, `PlayerState`, `CardInstance`, `Meld` y `MeldValidator`.
 
@@ -52,9 +51,9 @@ func can_execute(state: MatchState) -> bool:
 		result_message = "Primero debes bajar tu jugada completa antes de robar un Joker."
 		return false
 
-	var replacement_card := _find_in_hand(player, replacement_card_id)
-	if replacement_card == null or replacement_card.is_wildcard():
-		result_message = "Selecciona la carta natural de tu mano que sustituye o libera al Joker."
+	var replacement_card := player.card_by_id(replacement_card_id)
+	if replacement_card == null or replacement_card.is_joker():
+		result_message = "Selecciona la carta natural de tu mano que sustituye al Joker."
 		return false
 
 	var meld := round_state.meld_by_id(meld_id)
@@ -62,19 +61,19 @@ func can_execute(state: MatchState) -> bool:
 		result_message = "Jugada inválida o inexistente en la mesa."
 		return false
 
-	if meld.wildcard_positions().is_empty():
+	if meld.joker_slots().is_empty():
 		result_message = "Esta jugada no tiene ningún Joker para reemplazar."
 		return false
 
-	var validation: Dictionary = MeldValidator.check_joker_replacement(meld, replacement_card)
-	if validation.is_empty():
+	var replacement: Dictionary = rules().validator.joker_replacement(meld, replacement_card)
+	if replacement.is_empty():
 		var card_label: String = replacement_card.to_view().get("short_label", String(replacement_card_id))
-		result_message = "La carta %s no sustituye ni libera al Joker." % card_label
+		result_message = "La carta %s no sustituye al Joker." % card_label
 		return false
 
-	result_data["stolen_joker"] = validation["joker"]
-	result_data["ordered_cards"] = validation["cards"]
-	result_data["new_ace_mode"] = validation.get("ace_mode", meld.ace_mode)
+	result_data["stolen_joker"] = replacement["joker"]
+	result_data["ordered_cards"] = replacement["cards"]
+	result_data["new_ace_mode"] = replacement["ace_mode"]
 	return true
 
 
@@ -93,15 +92,14 @@ func execute(state: MatchState) -> bool:
 	var ordered_cards: Array = result_data["ordered_cards"]
 	var new_ace_mode: StringName = result_data["new_ace_mode"]
 
-	# Extrae la carta natural de la mano y la coloca en la mesa
+	# La carta natural sale de la mano y entra en la mesa
 	var used_card := player.remove_card(replacement_card_id)
 	used_card.move_to(CardInstance.ZONE_MELD, meld.owner_id)
 
-	# Pasa el comodín liberado de la mesa a la mano del jugador
-	stolen_joker.move_to(CardInstance.ZONE_HAND, player_id)
+	# El comodín liberado pasa de la mesa a la mano del jugador
 	player.add_card(stolen_joker)
 
-	# Actualiza de forma atómica el orden de cartas y modo del As en el Meld
+	# Actualiza de forma atómica el orden de cartas y el modo del As en el Meld
 	meld.replace_cards(ordered_cards, new_ace_mode)
 
 	var used_view := used_card.to_view()
@@ -115,7 +113,7 @@ func execute(state: MatchState) -> bool:
 	result_data["meld_view"] = meld_view
 	result_message = "¡%s robó el JOKER usando %s!" % [player.name, card_label]
 
-	generated_events.append(Events.create(&"JOKER_REPLACED", {
+	generated_events.append(Events.create(Events.JOKER_REPLACED, {
 		"player_id": player_id,
 		"meld_id": meld_id,
 		"meld_owner_id": meld.owner_id,
@@ -124,12 +122,3 @@ func execute(state: MatchState) -> bool:
 		"meld": meld_view,
 	}))
 	return true
-
-
-# --- Helpers internos ---
-
-func _find_in_hand(player: PlayerState, instance_id: StringName) -> CardInstance:
-	for card in player.hand:
-		if card.instance_id == instance_id:
-			return card
-	return null

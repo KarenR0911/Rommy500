@@ -1,188 +1,408 @@
 class_name MeldValidator
-## RESUMEN: Valida si un grupo de cartas forma un trío o una seguidilla válida 
-## (incluyendo reglas del As y uso intercalado del mono/Joker), y si se pueden pegar cartas 
-## a una jugada existente.
 extends RefCounted
+## core/melds/meld_validator.gd
+## RESUMEN: Decide si un grupo de cartas forma un trío o una seguidilla válida
+## (jokers intercalados, As bajo o alto) y si se pueden pegar cartas a una jugada ya
+## bajada. Es la única clase que decide si una combinación es legal. No muta estado.
+## Las cartas se validan EN EL ORDEN en que llegan (así se ven en la mesa).
+## Todos los límites salen de RulesConfig.
 
-## NOTA DE DEPENDENCIAS FUTURAS (AÚN NO EXISTEN EN EL PROYECTO):
-## - Desde [core/cards/card_instance.gd] y [core/cards/card_definition.gd]: se leen
-##   propiedades/métodos de la carta (`rank`, `suit`, `is_joker()`). Si el equipo de `cards/`
-##   usa otros nombres (ej. `valor`, `palo`, `es_joker`), adaptar `_get_rank` y `_get_suit`.
-## - Desde [core/match/meld.gd] y [commands/meld_cards.gd] / [commands/extend_meld.gd]:
-##   se llamará `validate_trio(cards)`, `validate_sequence(cards)` y `can_extend_meld(meld_cards, extra_cards)`.
+var config: RulesConfig = null
 
-const VALID_SEQUENCE_PATH: Array[String] = [
-	"A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"
-]
 
-static func _is_joker(card: Variant) -> bool:
-	if card == null:
-		return false
-	if card is Dictionary:
-		if bool(card.get("is_joker", false)):
-			return true
-		var r := str(card.get("rank", "")).to_upper()
-		return r in ["JOKER", "MONO", "COMODIN", "COMODÍN"]
-	if card.has_method("is_joker"):
-		return bool(card.call("is_joker"))
-	if "is_joker" in card:
-		return bool(card.is_joker)
-	var rank_val := _get_rank(card)
-	return rank_val in ["JOKER", "MONO", "COMODIN", "COMODÍN"]
+func _init(p_config: RulesConfig = null) -> void:
+	config = p_config if p_config != null else RulesConfig.new()
 
-static func _get_rank(card: Variant) -> String:
-	if card == null:
-		return ""
-	var raw := ""
-	if card is Dictionary:
-		raw = str(card.get("rank", ""))
-	elif card.has_method("get_rank"):
-		raw = str(card.call("get_rank"))
-	elif "rank" in card:
-		raw = str(card.rank)
-	raw = raw.strip_edges().to_upper()
-	if raw in ["1", "AS"]:
-		return "A"
-	if raw in ["MONO", "COMODIN", "COMODÍN"]:
-		return "JOKER"
-	return raw
 
-static func _get_suit(card: Variant) -> String:
-	if card == null:
-		return ""
-	if card is Dictionary:
-		return str(card.get("suit", "")).strip_edges().to_upper()
-	if card.has_method("get_suit"):
-		return str(card.call("get_suit")).strip_edges().to_upper()
-	if "suit" in card:
-		return str(card.suit).strip_edges().to_upper()
-	return ""
+## Valida el grupo. Con expected_kind (&"TRIO" o &"RUN") exige ese tipo; sin él
+## (&"" o &"NONE") reconoce el que corresponda. En el resultado vienen el tipo,
+## la posición de los jokers y el modo del As.
+func validate(cards: Array[CardInstance], expected_kind: StringName = &"") -> ValidationResult:
+	if cards.is_empty():
+		return ValidationResult.fail(ValidationResult.EMPTY, "No hay cartas para validar.")
+	var base := _check_cards(cards)
+	if not base.ok:
+		return base
 
-## Trío: mínimo 3 cartas del mismo valor (sin importar el palo).
-## Máximo 1 Joker, siempre intercalado y con al menos 2 cartas naturales del mismo valor.
-## Nunca un trío de puros Jokers ni Joker en un extremo si se exige intercalado estricto.
-static func validate_trio(cards: Array) -> Dictionary:
-	if cards.size() < 3:
-		return {"valid": false, "reason": "Un trío requiere al menos 3 cartas."}
+	if expected_kind == RulesConfig.KIND_TRIO:
+		return validate_trio(cards)
+	if expected_kind == RulesConfig.KIND_RUN:
+		return validate_run(cards)
+	if expected_kind != &"" and expected_kind != &"NONE":
+		return ValidationResult.fail(ValidationResult.UNKNOWN_KIND, "Tipo de jugada desconocido.")
 
-	var joker_count := 0
-	var natural_ranks: Dictionary = {}
+	var trio_result := validate_trio(cards)
+	if trio_result.ok:
+		return trio_result
+	var run_result := validate_run(cards)
+	if run_result.ok:
+		return run_result
+	return ValidationResult.fail(ValidationResult.NOT_A_MELD, "El grupo de cartas no forma ni un trío ni una seguidilla válida.")
 
-	for c in cards:
-		if _is_joker(c):
-			joker_count += 1
-		else:
-			var r := _get_rank(c)
-			if r == "" or r == "JOKER":
-				return {"valid": false, "reason": "Carta natural sin rango válido."}
-			natural_ranks[r] = true
 
-	if joker_count > 1:
-		return {"valid": false, "reason": "Solo se permite como máximo un mono (Joker) por trío."}
+## Trío: mínimo trio_min_cards cartas naturales del mismo valor (el palo no importa),
+## con hasta max_jokers_trio joker y al menos min_naturals naturales. Si
+## joker_must_be_interior, el joker no puede ir en un extremo.
+func validate_trio(cards: Array[CardInstance]) -> ValidationResult:
+	var base := _check_cards(cards)
+	if not base.ok:
+		return base
+	if cards.size() < config.trio_min_cards:
+		return ValidationResult.fail(ValidationResult.WRONG_SIZE, "Un trío requiere al menos %d cartas." % config.trio_min_cards)
 
-	var natural_count := cards.size() - joker_count
-	if natural_count < 2:
-		return {"valid": false, "reason": "Debe haber al menos 2 cartas naturales del mismo valor."}
+	var jokers := _joker_slots(cards)
+	if jokers.size() > config.max_jokers_trio:
+		return ValidationResult.fail(ValidationResult.TOO_MANY_JOKERS, "Solo se permite como máximo %d mono (Joker) por trío." % config.max_jokers_trio)
+	if cards.size() - jokers.size() < config.min_naturals:
+		return ValidationResult.fail(ValidationResult.NOT_ENOUGH_NATURALS, "Debe haber al menos %d cartas naturales del mismo valor." % config.min_naturals)
 
-	if natural_ranks.size() != 1:
-		return {"valid": false, "reason": "Todas las cartas naturales del trío deben tener el mismo valor."}
+	var rank: StringName = &""
+	for card in cards:
+		if card.is_joker():
+			continue
+		if rank == &"":
+			rank = card.definition.rank
+		elif card.definition.rank != rank:
+			return ValidationResult.fail(ValidationResult.MIXED_RANK, "Todas las cartas naturales del trío deben tener el mismo valor.")
 
-	# Restricción de intercalado: el Joker no puede ir al inicio ni al final absoluto
-	if joker_count == 1:
-		if _is_joker(cards[0]) or _is_joker(cards[cards.size() - 1]):
-			return {"valid": false, "reason": "El mono debe ir intercalado, no en los extremos del trío."}
+	if config.joker_must_be_interior and _has_edge_or_adjacent_joker(cards, jokers):
+		return ValidationResult.fail(ValidationResult.JOKER_NOT_INTERIOR, "El mono debe ir intercalado, no en los extremos del trío.")
 
-	return {"valid": true, "type": "TRIO", "rank": natural_ranks.keys()[0]}
+	return ValidationResult.success(RulesConfig.KIND_TRIO, jokers, &"NONE")
 
-## Seguidilla (escalera): mínimo 4 cartas consecutivas del mismo palo en:
-## A, 2, 3, 4, 5, 6, 7, 8, 9, 10, J, Q, K, A.
-## - El As solo puede ir al inicio (índice 0) o al final (índice 13), nunca en medio (ej. Q, K, A, 2 inválido).
-## - Los Jokers solo pueden ir intercalados entre cartas naturales (nunca en los extremos ni antes/después del As).
-static func validate_sequence(cards: Array) -> Dictionary:
-	if cards.size() < 4:
-		return {"valid": false, "reason": "Una seguidilla requiere al menos 4 cartas."}
 
-	if _is_joker(cards[0]) or _is_joker(cards[cards.size() - 1]):
-		return {"valid": false, "reason": "No se permiten monos en los extremos de la seguidilla."}
+## Seguidilla: mínimo run_min_cards cartas consecutivas del mismo palo siguiendo
+## config.sequence_ranks. El As solo puede ir al inicio (bajo) o al final (alto),
+## nunca en medio ni dando la vuelta (Q-K-A-2 es inválido). Los jokers ocupan el
+## lugar de una carta faltante y, si joker_must_be_interior, van entre naturales.
+## El resultado trae ace_mode: LOW, HIGH, BOTH (As en ambos extremos) o NONE.
+func validate_run(cards: Array[CardInstance]) -> ValidationResult:
+	var base := _check_cards(cards)
+	if not base.ok:
+		return base
+	if cards.size() < config.run_min_cards:
+		return ValidationResult.fail(ValidationResult.WRONG_SIZE, "Una seguidilla requiere al menos %d cartas." % config.run_min_cards)
 
-	var suit := ""
-	var natural_indices: Array[int] = []
+	var jokers := _joker_slots(cards)
+	if cards.size() - jokers.size() < config.min_naturals:
+		return ValidationResult.fail(ValidationResult.NOT_ENOUGH_NATURALS, "Se requieren al menos %d cartas naturales en la seguidilla." % config.min_naturals)
+	if config.max_jokers_run >= 0 and jokers.size() > config.max_jokers_run:
+		return ValidationResult.fail(ValidationResult.TOO_MANY_JOKERS, "Solo se permiten %d monos como máximo en la seguidilla." % config.max_jokers_run)
+	if config.joker_must_be_interior and _has_edge_or_adjacent_joker(cards, jokers):
+		return ValidationResult.fail(ValidationResult.JOKER_NOT_INTERIOR, "Los monos deben ir intercalados con cartas naturales, nunca en los extremos.")
 
-	for i in range(cards.size()):
-		var c = cards[i]
-		if _is_joker(c):
-			# Verifica que tenga cartas naturales alrededor y no esté adyacente a otro Joker
-			if i == 0 or i == cards.size() - 1:
-				return {"valid": false, "reason": "Mono fuera de rango en seguidilla."}
-			if _is_joker(cards[i - 1]) or _is_joker(cards[i + 1]):
-				return {"valid": false, "reason": "Los monos deben ir intercalados con cartas naturales."}
-		else:
-			var c_suit := _get_suit(c)
-			if c_suit == "" or c_suit == "NONE":
-				return {"valid": false, "reason": "Carta natural sin palo válido."}
-			if suit == "":
-				suit = c_suit
-			elif c_suit != suit:
-				return {"valid": false, "reason": "Todas las cartas de la seguidilla deben ser del mismo palo."}
+	var suit: StringName = &""
+	for card in cards:
+		if card.is_joker():
+			continue
+		if suit == &"":
+			suit = card.definition.suit
+		elif card.definition.suit != suit:
+			return ValidationResult.fail(ValidationResult.MIXED_SUIT, "Todas las cartas de la seguidilla deben ser del mismo palo.")
 
-			var r := _get_rank(c)
-			var idx := VALID_SEQUENCE_PATH.find(r)
-			if idx == -1:
-				return {"valid": false, "reason": "Rango inválido en seguidilla."}
+	# Se busca en qué posición del camino A,2,...,K,A empieza la seguidilla de modo que
+	# cada carta natural caiga en su lugar. El As cae en 0 (bajo) o en el final (alto).
+	var path := config.sequence_ranks
+	var start := _find_run_start(cards, path)
+	if start == -1:
+		return ValidationResult.fail(ValidationResult.NOT_CONSECUTIVE, "La secuencia no es consecutiva, da la vuelta (ej. Q, K, A, 2) o excede los límites de la escalera.")
 
-			# Si hay un 'A' no extremo, en VALID_SEQUENCE_PATH 'A' está en 0 y 13.
-			# Si el jugador puso un 'A' que no es el primero ni el último de su escalera,
-			# podría estar intentando usarlo como puente (ej. K, A, 2).
-			if r == "A" and i > 0 and i < cards.size() - 1:
-				return {"valid": false, "reason": "El As solo puede ir al inicio o al final de la seguidilla."}
+	var low_ace := not cards[0].is_joker() and cards[0].definition.rank == &"A" and start == 0
+	var high_ace := not cards[cards.size() - 1].is_joker() and cards[cards.size() - 1].definition.rank == &"A" and start + cards.size() - 1 == path.size() - 1
+	var ace_mode := &"NONE"
+	if low_ace and high_ace:
+		ace_mode = &"BOTH"
+	elif low_ace:
+		ace_mode = &"LOW"
+	elif high_ace:
+		ace_mode = &"HIGH"
 
-			natural_indices.append(idx)
+	return ValidationResult.success(RulesConfig.KIND_RUN, jokers, ace_mode)
 
-	if natural_indices.size() < 2:
-		return {"valid": false, "reason": "Se requieren al menos 2 cartas naturales en la seguidilla."}
 
-	# Si hay un 'A' al final de la escalera, su posición en VALID_SEQUENCE_PATH es 13.
-	# Ajustamos el último índice natural si corresponde al As final.
-	var last_card = cards[cards.size() - 1]
-	if not _is_joker(last_card) and _get_rank(last_card) == "A":
-		natural_indices[natural_indices.size() - 1] = 13
+## ¿Se pueden pegar `extra_cards` a la jugada? Se arma el grupo completo (al final o
+## al inicio) y se valida con el tipo de la jugada. Si es válido, quien llama aplica
+## `meld.replace_cards(<grupo completo>, result.ace_mode)`.
+func can_extend(meld: Meld, extra_cards: Array[CardInstance], append_to_end: bool = true) -> ValidationResult:
+	if meld == null:
+		return ValidationResult.fail(ValidationResult.MELD_NOT_FOUND, "La jugada no existe.")
+	if extra_cards.is_empty():
+		return ValidationResult.fail(ValidationResult.EMPTY, "No hay cartas para pegar.")
+	var combined := combined_cards(meld, extra_cards, append_to_end)
+	var result := validate(combined, meld.kind)
+	if not result.ok:
+		return ValidationResult.fail(ValidationResult.MELD_NOT_EXTENDABLE, result.message)
+	return result
 
-	# Verificar que los índices naturales sean estrictamente crecientes y quepan en la longitud de la jugada
-	for j in range(1, natural_indices.size()):
-		if natural_indices[j] <= natural_indices[j - 1]:
-			return {"valid": false, "reason": "Orden inválido o ciclo prohibido (ej. Q, K, A, 2) en la seguidilla."}
 
-	# La distancia entre la primera y última carta natural debe coincidir con la cantidad de pasos de la lista
-	var first_pos := natural_indices[0]
-	var last_pos := natural_indices[natural_indices.size() - 1]
-	var expected_span := cards.size() - 1
-	if (last_pos - first_pos) != expected_span:
-		return {"valid": false, "reason": "La secuencia no es consecutiva o excede los límites de la escalera."}
-
-	# Evitar que un 'A' inicial quede en posición 13 o un 'A' final quede en posición 0
-	var first_card = cards[0]
-	if not _is_joker(first_card) and _get_rank(first_card) == "A" and first_pos != 0:
-		return {"valid": false, "reason": "El As inicial debe empezar en el inicio de la secuencia."}
-
-	return {"valid": true, "type": "SEQUENCE", "suit": suit}
-
-static func validate_meld(cards: Array) -> Dictionary:
-	var trio_res := validate_trio(cards)
-	if trio_res.get("valid", false):
-		return trio_res
-	var seq_res := validate_sequence(cards)
-	if seq_res.get("valid", false):
-		return seq_res
-	return {"valid": false, "reason": "El grupo de cartas no forma ni un trío ni una seguidilla válida."}
-
-## Verifica si agregar `extra_cards` a `existing_cards` forma una jugada válida.
-## Nota: si se agrega al inicio o al final, se concatena en ese orden.
-static func can_extend_meld(existing_cards: Array, extra_cards: Array, append_to_end: bool = true) -> Dictionary:
-	var combined: Array = []
+## Cartas de la jugada con las nuevas agregadas al final o al inicio.
+func combined_cards(meld: Meld, extra_cards: Array[CardInstance], append_to_end: bool = true) -> Array[CardInstance]:
+	var combined: Array[CardInstance] = []
 	if append_to_end:
-		combined.append_array(existing_cards)
+		combined.append_array(meld.cards)
 		combined.append_array(extra_cards)
 	else:
 		combined.append_array(extra_cards)
-		combined.append_array(existing_cards)
-	return validate_meld(combined)
+		combined.append_array(meld.cards)
+	return combined
+
+
+## Formas de pegar `extra_cards` a la jugada: al final o al inicio, con las cartas en el
+## orden recibido o invertido. Cada variante: {"cards", "ace_mode", "append_to_end"}.
+## La lista queda vacía si ninguna forma es válida.
+func extension_variants(meld: Meld, extra_cards: Array[CardInstance]) -> Array[Dictionary]:
+	var variants: Array[Dictionary] = []
+	var seen: Dictionary = {}
+	var orders: Array = [extra_cards]
+	if extra_cards.size() > 1:
+		var reversed_cards: Array[CardInstance] = []
+		reversed_cards.assign(extra_cards)
+		reversed_cards.reverse()
+		orders.append(reversed_cards)
+	for append_to_end in [true, false]:
+		for order in orders:
+			var typed_order: Array[CardInstance] = []
+			typed_order.assign(order)
+			var result := can_extend(meld, typed_order, append_to_end)
+			if not result.ok:
+				continue
+			var combined := combined_cards(meld, typed_order, append_to_end)
+			var key := _ids_key(combined)
+			if seen.has(key):
+				continue
+			seen[key] = true
+			variants.append({
+				"cards": combined,
+				"ace_mode": result.ace_mode,
+				"append_to_end": append_to_end,
+			})
+	return variants
+
+
+## Cambiar un joker de la jugada por una carta natural de la mano: se prueba la carta en
+## el puesto de cada joker y se valida el resultado. Devuelve {} si no encaja, o
+## {"joker": CardInstance, "cards": Array[CardInstance], "ace_mode": StringName}.
+func joker_replacement(meld: Meld, replacement: CardInstance) -> Dictionary:
+	if meld == null or replacement == null or replacement.is_joker():
+		return {}
+	for slot in meld.joker_slots():
+		var arranged: Array[CardInstance] = []
+		arranged.assign(meld.cards)
+		var joker: CardInstance = arranged[slot]
+		arranged[slot] = replacement
+		var result := validate(arranged, meld.kind)
+		if result.ok:
+			return {"joker": joker, "cards": arranged, "ace_mode": result.ace_mode}
+	return {}
+
+
+## Todas las formas de repartir `cards` (selección sin agrupar) en jugadas válidas, cada una
+## con sus cartas ya ordenadas. Cada resultado es una lista de {"kind", "cards", "ace_mode"}
+## que usa TODAS las cartas. `max_results` limita la búsqueda.
+func groupings(cards: Array[CardInstance], max_results: int = 60) -> Array:
+	var results: Array = []
+	_split(cards, [], results, max_results)
+	return results
+
+
+## Formas válidas de ordenar `block` como una sola jugada (trío o seguidilla).
+## Puede haber varias si hay un As (bajo o alto). Cada una: {"kind", "cards", "ace_mode"}.
+func arrangements_for(block: Array[CardInstance]) -> Array[Dictionary]:
+	var found: Array[Dictionary] = []
+	var seen: Dictionary = {}
+	var candidates: Array = [_trio_candidate(block)]
+	candidates.append_array(_run_candidates(block))
+	for candidate in candidates:
+		var ordered: Array[CardInstance] = []
+		ordered.assign(candidate)
+		if ordered.is_empty():
+			continue
+		var result := validate(ordered)
+		if not result.ok:
+			continue
+		var key := _ids_key(ordered)
+		if seen.has(key):
+			continue
+		seen[key] = true
+		found.append({"kind": result.kind, "cards": ordered, "ace_mode": result.ace_mode})
+	return found
+
+
+# ----------------------------------------------------------------------------
+# Metodos internos
+# ----------------------------------------------------------------------------
+
+# Comprueba que no haya cartas nulas, sin definición, inválidas o repetidas
+func _check_cards(cards: Array[CardInstance]) -> ValidationResult:
+	var seen: Dictionary = {}
+	for card in cards:
+		if card == null or card.definition == null or not card.definition.is_valid():
+			return ValidationResult.fail(ValidationResult.INVALID_CARD, "Hay una carta sin rango o palo válido.")
+		if seen.has(card.instance_id):
+			return ValidationResult.fail(ValidationResult.DUPLICATE_CARD, "La misma carta aparece dos veces en la jugada.")
+		seen[card.instance_id] = true
+	return ValidationResult.success()
+
+
+# Índices donde hay un joker
+func _joker_slots(cards: Array[CardInstance]) -> Array[int]:
+	var slots: Array[int] = []
+	for i in range(cards.size()):
+		if cards[i].is_joker():
+			slots.append(i)
+	return slots
+
+
+# True si algún joker está en un extremo o junto a otro joker
+func _has_edge_or_adjacent_joker(cards: Array[CardInstance], jokers: Array[int]) -> bool:
+	for i in jokers:
+		if i == 0 or i == cards.size() - 1:
+			return true
+		if cards[i - 1].is_joker() or cards[i + 1].is_joker():
+			return true
+	return false
+
+
+# Posición del camino donde empieza la seguidilla, o -1 si no hay ninguna que encaje
+func _find_run_start(cards: Array[CardInstance], path: Array[StringName]) -> int:
+	for start in range(0, path.size() - cards.size() + 1):
+		var fits := true
+		for i in range(cards.size()):
+			if cards[i].is_joker():
+				continue
+			if path[start + i] != cards[i].definition.rank:
+				fits = false
+				break
+		if fits:
+			return start
+	return -1
+
+
+# Reparte `remaining` en bloques de 3 o más cartas; cada bloque debe poder ordenarse como jugada válida
+func _split(remaining: Array[CardInstance], chosen: Array, results: Array, max_results: int) -> void:
+	if results.size() >= max_results:
+		return
+	if remaining.is_empty():
+		results.append(chosen.duplicate())
+		return
+	var first: CardInstance = remaining[0]
+	var rest: Array[CardInstance] = []
+	rest.assign(remaining.slice(1))
+	var rest_size := rest.size()
+	for mask in range(1, 1 << rest_size):
+		if _bit_count(mask) < 2:
+			continue
+		var block: Array[CardInstance] = [first]
+		var others: Array[CardInstance] = []
+		for i in range(rest_size):
+			if (mask & (1 << i)) != 0:
+				block.append(rest[i])
+			else:
+				others.append(rest[i])
+		for arrangement in arrangements_for(block):
+			var next_chosen := chosen.duplicate()
+			next_chosen.append(arrangement)
+			_split(others, next_chosen, results, max_results)
+			if results.size() >= max_results:
+				return
+
+
+func _bit_count(value: int) -> int:
+	var count := 0
+	var remaining_bits := value
+	while remaining_bits > 0:
+		count += remaining_bits & 1
+		remaining_bits = remaining_bits >> 1
+	return count
+
+
+# Orden de trío: naturales con el joker (si hay) en la segunda posición
+func _trio_candidate(block: Array[CardInstance]) -> Array[CardInstance]:
+	var naturals: Array[CardInstance] = []
+	var jokers: Array[CardInstance] = []
+	for card in block:
+		if card.is_joker():
+			jokers.append(card)
+		else:
+			naturals.append(card)
+	var ordered: Array[CardInstance] = []
+	if naturals.is_empty():
+		return ordered
+	ordered.append(naturals[0])
+	ordered.append_array(jokers)
+	for i in range(1, naturals.size()):
+		ordered.append(naturals[i])
+	return ordered
+
+
+# Órdenes posibles de seguidilla: cada natural va en su lugar del camino A,2..K,A (cada As
+# puede ir bajo o alto) y los jokers rellenan los huecos. Luego `validate` decide.
+func _run_candidates(block: Array[CardInstance]) -> Array:
+	var candidates: Array = []
+	var path := config.sequence_ranks
+	var last_index := path.size() - 1
+	var naturals: Array[CardInstance] = []
+	var jokers: Array[CardInstance] = []
+	var aces: Array[CardInstance] = []
+	for card in block:
+		if card.is_joker():
+			jokers.append(card)
+			continue
+		naturals.append(card)
+		if card.definition.rank == &"A":
+			aces.append(card)
+	if naturals.size() < config.min_naturals:
+		return candidates
+
+	for ace_mask in range(1 << aces.size()):
+		var positions: Dictionary = {}
+		var fits := true
+		for card in naturals:
+			var pos := 0
+			if card.definition.rank == &"A":
+				var ace_index := aces.find(card)
+				pos = last_index if ((ace_mask >> ace_index) & 1) == 1 else 0
+			else:
+				pos = path.find(card.definition.rank)
+			if pos == -1 or positions.has(pos):
+				fits = false
+				break
+			positions[pos] = card
+		if not fits:
+			continue
+
+		var keys := positions.keys()
+		keys.sort()
+		var start_pos: int = keys[0]
+		var end_pos: int = keys[keys.size() - 1]
+		var needed_jokers := (end_pos - start_pos + 1) - naturals.size()
+		if needed_jokers > jokers.size():
+			continue
+		var spare := jokers.size() - needed_jokers
+		if spare > 0:
+			if config.joker_must_be_interior:
+				continue
+			var at_end := mini(spare, last_index - end_pos)
+			end_pos += at_end
+			if start_pos - (spare - at_end) < 0:
+				continue
+			start_pos -= spare - at_end
+
+		var ordered: Array[CardInstance] = []
+		var joker_index := 0
+		for pos in range(start_pos, end_pos + 1):
+			if positions.has(pos):
+				ordered.append(positions[pos])
+			else:
+				ordered.append(jokers[joker_index])
+				joker_index += 1
+		candidates.append(ordered)
+	return candidates
+
+
+# Clave de texto con los instance_id en orden (para descartar variantes repetidas)
+func _ids_key(cards: Array[CardInstance]) -> String:
+	var parts: PackedStringArray = []
+	for card in cards:
+		parts.append(String(card.instance_id))
+	return ",".join(parts)

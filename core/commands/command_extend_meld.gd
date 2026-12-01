@@ -2,18 +2,21 @@ class_name CommandExtendMeld
 extends Command
 ##
 ## Añade una o más cartas de la mano del jugador a una jugada ya bajada en la mesa
-## (`RoundState.table`, propia o de otro jugador). Si se añade un comodín a una
-## seguidilla con ambos extremos libres (ej. 3-4-5-6 + Joker -> 2 o 7), `variant_index`
-## decide en qué extremo se ubica.
+## (`RoundState.table`, propia o de otro jugador). `variant_index` elige entre las
+## formas válidas de pegarlas (al final o al inicio de la jugada).
 ##
 ## Al ejecutarse:
-## - Verifica turno activo, fase `PHASE_ACTION`, jugador bajado (`PlayerState.is_down`)
-##   y que las cartas seleccionadas existan sin duplicados en su mano.
-## - Localiza el `Meld` en `RoundState.table` por `meld_id` y consulta las variantes
-##   válidas de extensión con `MeldValidator`.
-## - Extrae las cartas de `PlayerState.hand`, cambia su zona a `CardInstance.ZONE_TABLE`
-##   con el `owner_id` del `Meld`, actualiza el `Meld` mediante `Meld.replace_cards()`
-##   y reporta el evento de extensión.
+## - Verifica turno activo, `PHASE_ACTION`, jugador ya bajado (`PlayerState.is_down`)
+##   y que las cartas existan sin duplicados en su mano.
+## - Localiza el `Meld` por `meld_id` y pide las variantes a
+##   `MeldValidator.extension_variants`.
+## - Quita las cartas de la mano, las pasa a `CardInstance.ZONE_MELD` con el `owner_id`
+##   del `Meld`, actualiza el `Meld` con `Meld.replace_cards()` y reporta
+##   `Events.MELD_UPDATED`.
+## - Si la mano queda vacía, cierra el turno con `RulesEngine.close_turn` (gana la ronda).
+##
+## Un joker solo se puede pegar si queda entre cartas naturales (regla de jokers
+## intercalados): no se puede añadir en un extremo de la jugada.
 ##
 ## Trabaja sobre `MatchState`, `RoundState`, `PlayerState`, `CardInstance`, `Meld` y `MeldValidator`.
 
@@ -65,7 +68,7 @@ func can_execute(state: MatchState) -> bool:
 		if seen_ids.has(card_id):
 			result_message = "Hay cartas duplicadas en la selección."
 			return false
-		var card := _find_in_hand(player, card_id)
+		var card := player.card_by_id(card_id)
 		if card == null:
 			result_message = "Una o más cartas seleccionadas no están en tu mano."
 			return false
@@ -77,10 +80,9 @@ func can_execute(state: MatchState) -> bool:
 		result_message = "La jugada seleccionada en mesa no existe."
 		return false
 
-	var variants: Array[Dictionary] = MeldValidator.get_extension_variants(meld, extra_cards)
+	var variants: Array[Dictionary] = rules().validator.extension_variants(meld, extra_cards)
 	if variants.is_empty():
-		var type_label := "trío" if meld.type == Meld.TYPE_TRIO else "seguidilla"
-		result_message = "Las cartas seleccionadas no encajan en ese %s." % type_label
+		result_message = "Las cartas seleccionadas no encajan en ese %s." % _kind_label(meld)
 		return false
 
 	var safe_idx := clampi(variant_index, 0, variants.size() - 1)
@@ -102,8 +104,8 @@ func execute(state: MatchState) -> bool:
 	var owner := state.player_by_id(meld.owner_id)
 
 	var chosen_variant: Dictionary = result_data["chosen_variant"]
-	var ordered_cards: Array = chosen_variant.get("cards", [])
-	var new_ace_mode: StringName = chosen_variant.get("ace_mode", meld.ace_mode)
+	var ordered_cards: Array = chosen_variant["cards"]
+	var new_ace_mode: StringName = chosen_variant["ace_mode"]
 
 	var added_views: Array[Dictionary] = []
 	for card_id in extra_card_ids:
@@ -116,14 +118,13 @@ func execute(state: MatchState) -> bool:
 
 	var meld_view := meld.to_view()
 	var owner_name := owner.name if owner != null else "otro jugador"
-	var type_label := "trío" if meld.type == Meld.TYPE_TRIO else "seguidilla"
 
 	executed = true
 	result_data["added_cards"] = added_views
 	result_data["meld_view"] = meld_view
-	result_message = "%s extendió el %s de %s." % [player.name, type_label, owner_name]
+	result_message = "%s extendió el %s de %s." % [player.name, _kind_label(meld), owner_name]
 
-	generated_events.append(Events.create(&"MELD_EXTENDED", {
+	generated_events.append(Events.create(Events.MELD_UPDATED, {
 		"player_id": player_id,
 		"meld_id": meld_id,
 		"meld_owner_id": meld.owner_id,
@@ -131,13 +132,14 @@ func execute(state: MatchState) -> bool:
 		"meld": meld_view,
 		"hand_size": player.hand.size(),
 	}))
+
+	# Sin cartas en la mano no hay descarte: el jugador gana la ronda
+	if player.hand.is_empty():
+		generated_events.append_array(rules().close_turn(state, player_id))
 	return true
 
 
 # --- Helpers internos ---
 
-func _find_in_hand(player: PlayerState, instance_id: StringName) -> CardInstance:
-	for card in player.hand:
-		if card.instance_id == instance_id:
-			return card
-	return null
+func _kind_label(meld: Meld) -> String:
+	return "trío" if meld.kind == Meld.KIND_TRIO else "seguidilla"

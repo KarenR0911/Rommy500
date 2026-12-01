@@ -5,21 +5,19 @@ extends Command
 ## Solo se permite mientras la ronda está en fase de robo (`PHASE_DRAW`).
 ##
 ## Al ejecutarse:
-## - Saca la carta superior del descarte (`DeckState`) y la mueve a la mano del jugador.
-## - Guarda su `instance_id` en `RoundState.taken_discard_id` para evitar que la
-##   descarte en este mismo turno.
-## - Cambia la fase a `PHASE_ACTION` y reporta el evento `Events.DISCARD_TAKEN`.
+## - Saca la carta superior del descarte (`DeckState.take_discard`) y la agrega a la
+##   mano del jugador.
+## - Guarda su `instance_id` en `RoundState.taken_discard_id` para que no se pueda
+##   descartar esa misma carta en este turno.
+## - Cambia la fase a `PHASE_ACTION` y reporta `Events.DISCARD_TAKEN`.
 ##
 ## Trabaja sobre `MatchState`, `RoundState`, `PlayerState`, `DeckState` y `CardInstance`.
-
-## Eventos generados al aplicar el comando (leídos por el motor tras ejecutar).
-
 
 
 # --- Validación ---
 
 func can_execute(state: MatchState) -> bool:
-	if state == null or state.current_round == null:
+	if state == null or state.current_round == null or state.status != MatchState.STATUS_PLAYING:
 		result_message = "No hay una ronda activa en la partida."
 		return false
 
@@ -50,8 +48,6 @@ func execute(state: MatchState) -> bool:
 	var player := state.player_by_id(player_id)
 	var card := round_state.deck.take_discard()
 
-	# Transfiere la carta física a la mano del jugador
-	card.move_to(CardInstance.ZONE_HAND, player_id)
 	player.add_card(card)
 
 	# Bloquea su descarte inmediato y habilita la fase de acción

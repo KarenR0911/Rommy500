@@ -1,19 +1,19 @@
 class_name CommandMoveJoker
 extends Command
 ##
-## Reubica un comodín (`JOKER`) dentro de una seguidilla ya bajada en la mesa
-## (`RoundState.table`), por ejemplo pasándolo del extremo izquierdo al derecho
-## para habilitar otra extensión, respetando las reglas de As alto o bajo.
+## Reubica un comodín (`JOKER`) dentro de una seguidilla ya bajada en la mesa, pasándolo
+## al inicio o al final, siempre que la secuencia resultante siga siendo válida.
+##
+## OJO: con el reglamento actual (`RulesConfig.joker_must_be_interior = true`) el joker
+## nunca puede quedar en un extremo, así que este comando siempre se rechaza. Solo
+## funciona si el equipo permite jokers en los extremos (`joker_must_be_interior = false`).
 ##
 ## Al ejecutarse:
-## - Verifica turno activo, fase `PHASE_ACTION` y que el jugador ya esté bajado
-##   (`PlayerState.is_down`).
-## - Localiza el `Meld` en `RoundState.table` por `meld_id`, exige que sea una
-##   seguidilla (`Meld.TYPE_STRAIGHT`) y verifica que tenga un comodín desplazable.
-## - Desplaza el comodín al inicio o al final según `move_to_start` y valida la
-##   secuencia resultante con `MeldValidator`.
-## - Actualiza el orden y el `ace_mode` mediante `Meld.replace_cards()` y reporta
-##   el evento correspondiente.
+## - Verifica turno activo, `PHASE_ACTION` y jugador ya bajado (`PlayerState.is_down`).
+## - Localiza el `Meld`, exige que sea una seguidilla (`Meld.KIND_RUN`) con un joker
+##   y mueve el joker según `move_to_start`.
+## - Valida la secuencia con `MeldValidator.validate_run` y actualiza el `Meld` con
+##   `Meld.replace_cards()`. Reporta `Events.JOKER_MOVED`.
 ##
 ## Trabaja sobre `MatchState`, `RoundState`, `PlayerState`, `CardInstance`, `Meld` y `MeldValidator`.
 
@@ -60,11 +60,12 @@ func can_execute(state: MatchState) -> bool:
 		result_message = "Jugada inválida o inexistente en la mesa."
 		return false
 
-	if meld.type != Meld.TYPE_STRAIGHT:
+	if meld.kind != Meld.KIND_RUN:
 		result_message = "Solo es necesario mover comodines en seguidillas."
 		return false
 
-	var cards: Array[CardInstance] = meld.cards.duplicate()
+	var cards: Array[CardInstance] = []
+	cards.assign(meld.cards)
 	var joker_idx := _find_joker_index(cards)
 	if joker_idx == -1:
 		result_message = "Esta seguidilla no tiene un comodín desplazable."
@@ -77,14 +78,14 @@ func can_execute(state: MatchState) -> bool:
 	else:
 		cards.push_back(joker)
 
-	var validation: Dictionary = MeldValidator.validate_straight(cards)
-	if validation.is_empty():
-		result_message = "El movimiento dejaría dos comodines seguidos o fuera de rango (As..As)."
+	var validation := rules().validator.validate_run(cards)
+	if not validation.ok:
+		result_message = "No se puede mover el comodín: %s" % validation.message
 		return false
 
 	result_data["joker_id"] = joker.instance_id
 	result_data["ordered_cards"] = cards
-	result_data["new_ace_mode"] = validation.get("ace_mode", meld.ace_mode)
+	result_data["new_ace_mode"] = validation.ace_mode
 	return true
 
 
@@ -110,7 +111,7 @@ func execute(state: MatchState) -> bool:
 	result_data["meld_view"] = meld_view
 	result_message = "Comodín reubicado al %s de la seguidilla." % side_label
 
-	generated_events.append(Events.create(&"JOKER_MOVED", {
+	generated_events.append(Events.create(Events.JOKER_MOVED, {
 		"player_id": player_id,
 		"meld_id": meld_id,
 		"joker_id": result_data["joker_id"],
@@ -125,11 +126,11 @@ func execute(state: MatchState) -> bool:
 func _find_joker_index(cards: Array[CardInstance]) -> int:
 	if joker_card_id != &"":
 		for i in range(cards.size()):
-			if cards[i].instance_id == joker_card_id and cards[i].is_wildcard():
+			if cards[i].instance_id == joker_card_id and cards[i].is_joker():
 				return i
 		return -1
 
 	for i in range(cards.size()):
-		if cards[i].is_wildcard():
+		if cards[i].is_joker():
 			return i
 	return -1

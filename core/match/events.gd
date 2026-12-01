@@ -4,7 +4,7 @@ extends RefCounted
 ## CLASE: Events (Equivalente en HTML: core/match/events.gd)
 ## CAPA: Datos puros
 ## ORIGEN MIGRADO:
-##   - (completar: archivo de eventos/notificaciones en Domain of Fire / The Wheel)
+##   - Sin equivalente directo: en `Domain of Fire` y `The Wheel` los avisos se imprimían por consola.
 ##  Responsabilidad:
 ##   Catálogo de los tipos de evento que el motor reporta tras aplicar un comando
 ##   (hechos ocurridos en la partida) y fábrica de su diccionario.
@@ -37,7 +37,8 @@ const MELDS_PLAYED := &"MELDS_PLAYED" # Un jugador se bajó (primera bajada o ju
 const MELD_UPDATED := &"MELD_UPDATED" # Una jugada de la mesa cambió (extensión o comodín movido).
 const JOKER_REPLACED := &"JOKER_REPLACED" # Un comodín de la mesa fue reemplazado por su carta natural.
 const JOKER_MOVED := &"JOKER_MOVED" # Un comodín pasó al otro extremo de una seguidilla.
-const CARD_PURCHASED := &"CARD_PURCHASED" # Compra del descarte fuera de turno (regla opcional).
+const CARD_PURCHASED := &"CARD_PURCHASED" # Compra del descarte fuera de turno (+1 carta de castigo del mazo).
+const DISCARD_PASSED := &"DISCARD_PASSED" # Un jugador rechazó comprar el descarte (concede permiso a quienes juegan después).
 const CARD_DISCARDED := &"CARD_DISCARDED" # Un jugador descartó (cierra su turno).
 const JOKER_BURNED := &"JOKER_BURNED" # Un comodín salió del juego ("quemar el mono").
 

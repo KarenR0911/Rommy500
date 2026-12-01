@@ -3,15 +3,17 @@ extends Command
 ##
 ## Resuelve la compra de la carta superior del descarte fuera de turno.
 ## El comprador recibe la carta del descarte más 1 carta extra del mazo como
-## castigo, sin alterar el turno actual del jugador activo.
+## castigo, sin alterar el turno del jugador activo.
 ##
 ## Al ejecutarse:
-## - Verifica que el comprador esté activo, no sea el jugador en turno y que la
-##   ronda siga en fase de robo (`PHASE_DRAW`, antes de que el jugador activo robe).
-## - Extrae la carta superior del descarte (`DeckState.take_discard`) y una carta
-##   de castigo del mazo (`DeckState.draw`), moviendo ambas a la mano del comprador.
-## - Si hubo reciclaje del descarte al robar la carta extra, reporta `DECK_RECYCLED`.
-## - Reporta el evento `Events.DISCARD_BOUGHT` (o el identificador de compra en `Events`).
+## - Verifica que el comprador esté activo, no sea el jugador en turno, que la ronda
+##   siga en `PHASE_DRAW` y que `RulesEngine.can_buy_discard` lo permita (compra
+##   activada y permiso de quienes juegan antes: todos ellos rechazaron el descarte
+##   con `CommandPassTurn`).
+## - Extrae la carta superior del descarte (`DeckState.take_discard`) y una carta de
+##   castigo del mazo (`DeckState.draw`), y ambas pasan a la mano del comprador.
+## - Si el robo de castigo recicló el descarte, reporta `Events.DECK_RECYCLED`.
+## - Reporta `Events.CARD_PURCHASED`.
 ##
 ## Trabaja sobre `MatchState`, `RoundState`, `PlayerState`, `DeckState` y `CardInstance`.
 
@@ -43,6 +45,12 @@ func can_execute(state: MatchState) -> bool:
 		result_message = "No hay carta en el descarte para comprar."
 		return false
 
+	# Reglas de compra: opción activada y permiso de quienes juegan antes que el comprador
+	var rules_check := rules().can_buy_discard(state, player_id, rules().has_purchase_permission(state, player_id))
+	if not rules_check.ok:
+		result_message = rules_check.message
+		return false
+
 	# Al quitar 1 carta del descarte para la compra, debe quedar al menos 1 carta
 	# en el mazo (o >1 restantes en el descarte para reciclar) para el castigo
 	var available_for_penalty := deck.draw_count() + maxi(0, deck.discard_count() - 2)
@@ -72,7 +80,7 @@ func execute(state: MatchState) -> bool:
 	var penalty_card := deck.draw()
 	if penalty_card == null:
 		# Si por alguna razón falló el robo de castigo, devuelve el descarte a su lugar
-		deck.discard_pile.append(discard_card)
+		deck.place_discard(discard_card)
 		result_message = "No hay cartas en el mazo para cubrir el castigo de compra."
 		return false
 
@@ -82,11 +90,12 @@ func execute(state: MatchState) -> bool:
 			"discard_count": deck.discard_count(),
 		}))
 
-	# 3. Transfiere ambas cartas físicas a la mano del comprador
-	discard_card.move_to(CardInstance.ZONE_HAND, player_id)
-	penalty_card.move_to(CardInstance.ZONE_HAND, player_id)
+	# 3. Ambas cartas pasan a la mano del comprador (add_card las marca como suyas)
 	buyer.add_card(discard_card)
 	buyer.add_card(penalty_card)
+
+	# El descarte que queda a la vista es una oferta nueva: se reinician los permisos
+	round_state.discard_passed_ids.clear()
 
 	var discard_view := discard_card.to_view()
 	var penalty_view := penalty_card.to_view()
@@ -101,7 +110,7 @@ func execute(state: MatchState) -> bool:
 	}
 	result_message = "¡%s compró %s (+1 carta extra del mazo)!" % [buyer.name, discard_label]
 
-	generated_events.append(Events.create(&"DISCARD_BOUGHT", {
+	generated_events.append(Events.create(Events.CARD_PURCHASED, {
 		"player_id": player_id,
 		"discard_card": discard_view,
 		"penalty_card": penalty_view,

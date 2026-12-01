@@ -2,16 +2,16 @@ class_name CommandDiscardCard
 extends Command
 ##
 ## Descarta 1 carta de la mano al pozo de descarte durante `PHASE_ACTION` para
-## cerrar el turno, o finaliza la ronda si el jugador se queda con 0 cartas.
+## cerrar el turno. Si el jugador se queda sin cartas, gana la ronda.
 ##
 ## Al ejecutarse:
-## - Verifica turno activo, fase `PHASE_ACTION`, posesión de la carta y que no
-##   coincida con `RoundState.taken_discard_id` (`CANNOT_DISCARD_TAKEN`).
-## - Extrae la carta de `PlayerState.hand`, cambia su zona a `CardInstance.ZONE_DISCARD`
-##   y la deposita en `DeckState` mediante `DeckState.discard()`.
-## - Si el jugador queda con 0 cartas, marca `is_round_close = true` y pasa la ronda
-##   a `RoundState.PHASE_ROUND_END`; de lo contrario avanza el turno con
-##   `RoundState.next_turn(state.playable_ids())`.
+## - Verifica turno activo, fase `PHASE_ACTION` y `RulesEngine.can_discard_card`
+##   (la carta está en la mano, no es la tomada del descarte en este turno y, en
+##   Rommy 500 / duelo final, el descarte debe dejar la mano vacía).
+## - Quita la carta de `PlayerState.hand` y la deja arriba del descarte
+##   (`DeckState.place_discard`).
+## - Cierra el turno con `RulesEngine.close_turn`: si la mano quedó vacía termina la
+##   ronda (puntos, eliminados y fin de partida); si no, pasa el turno.
 ##
 ## Trabaja sobre `MatchState`, `RoundState`, `PlayerState`, `DeckState` y `CardInstance`.
 
@@ -44,13 +44,14 @@ func can_execute(state: MatchState) -> bool:
 		result_message = "No hay mazo activo en la ronda."
 		return false
 
-	if card_id == &"" or _find_in_hand(state.player_by_id(player_id), card_id) == null:
-		result_message = "La carta seleccionada no está en tu mano."
+	if card_id == &"":
+		result_message = "Selecciona la carta que deseas descartar."
 		return false
 
-	# Regla CANNOT_DISCARD_TAKEN: no se puede botar la misma carta tomada del descarte ese turno
-	if round_state.taken_discard_id != &"" and round_state.taken_discard_id == card_id:
-		result_message = "No puedes descartar la misma carta que acabas de tomar del descarte."
+	# Reglas: carta en la mano, no la tomada del descarte y, en Rommy 500, cerrar la mano
+	var rules_check := rules().can_discard_card(state, player_id, card_id)
+	if not rules_check.ok:
+		result_message = rules_check.message
 		return false
 
 	return true
@@ -67,8 +68,7 @@ func execute(state: MatchState) -> bool:
 	var player := state.player_by_id(player_id)
 
 	var discarded_card := player.remove_card(card_id)
-	discarded_card.move_to(CardInstance.ZONE_DISCARD, -1)
-	round_state.deck.discard(discarded_card)
+	round_state.deck.place_discard(discarded_card)
 
 	var card_view := discarded_card.to_view()
 	var card_label: String = card_view.get("short_label", String(card_id))
@@ -81,6 +81,10 @@ func execute(state: MatchState) -> bool:
 		"card_view": card_view,
 		"is_round_close": is_round_close,
 	}
+	if is_round_close:
+		result_message = "¡%s descartó %s y CERRÓ LA RONDA!" % [player.name, card_label]
+	else:
+		result_message = "%s descartó %s." % [player.name, card_label]
 
 	generated_events.append(Events.create(Events.CARD_DISCARDED, {
 		"player_id": player_id,
@@ -89,35 +93,6 @@ func execute(state: MatchState) -> bool:
 		"discard_count": round_state.deck.discard_count(),
 	}))
 
-	if is_round_close:
-		round_state.taken_discard_id = &""
-		round_state.phase = RoundState.PHASE_ROUND_END
-		result_message = "¡%s descartó %s y CERRÓ LA RONDA!" % [player.name, card_label]
-
-		generated_events.append(Events.create(Events.ROUND_ENDED, {
-			"winner_id": player_id,
-			"round_number": round_state.number,
-			"reason": &"EMPTY_HAND",
-		}))
-	else:
-		var next_player_id := round_state.next_turn(state.playable_ids())
-		result_message = "%s descartó %s." % [player.name, card_label]
-
-		generated_events.append(Events.create(Events.TURN_CHANGED, {
-			"previous_player_id": player_id,
-			"current_player_id": next_player_id,
-			"phase": round_state.phase,
-		}))
-
+	# close_turn: ronda terminada (con puntos) si la mano quedó vacía; si no, siguiente turno
+	generated_events.append_array(rules().close_turn(state, player_id))
 	return true
-
-
-# --- Helpers internos ---
-
-func _find_in_hand(player: PlayerState, instance_id: StringName) -> CardInstance:
-	if player == null:
-		return null
-	for card in player.hand:
-		if card.instance_id == instance_id:
-			return card
-	return null

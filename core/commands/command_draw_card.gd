@@ -2,12 +2,13 @@ class_name CommandDrawCard
 extends Command
 ##
 ## Resuelve el robo desde el mazo principal al iniciar el turno (fase `PHASE_DRAW`).
-## Si el mazo de robo está vacío, intenta reciclar el pozo de descarte antes de robar.
+## Si el mazo de robo está vacío, `DeckState.draw()` recicla antes el pozo de descarte.
 ##
 ## Al ejecutarse:
-## - Extrae la carta superior con `DeckState.draw()` y la mueve a la mano del jugador.
+## - Extrae la carta superior con `DeckState.draw()` y la agrega a la mano del jugador
+##   (`PlayerState.add_card` la marca como suya en `ZONE_HAND`).
 ## - Si hubo reciclaje de descarte, reporta `Events.DECK_RECYCLED`.
-## - Cambia la fase a `PHASE_ACTION` y reporta el evento `Events.CARD_DRAWN`.
+## - Cambia la fase a `PHASE_ACTION` y reporta `Events.CARD_DRAWN`.
 ##
 ## Trabaja sobre `MatchState`, `RoundState`, `PlayerState`, `DeckState` y `CardInstance`.
 
@@ -15,7 +16,7 @@ extends Command
 # --- Validación ---
 
 func can_execute(state: MatchState) -> bool:
-	if state == null or state.current_round == null:
+	if state == null or state.current_round == null or state.status != MatchState.STATUS_PLAYING:
 		result_message = "No hay una ronda activa en la partida."
 		return false
 
@@ -60,8 +61,6 @@ func execute(state: MatchState) -> bool:
 			"discard_count": deck.discard_count(),
 		}))
 
-	# Transfiere la carta física a la mano del jugador y avanza la fase del turno
-	card.move_to(CardInstance.ZONE_HAND, player_id)
 	player.add_card(card)
 	round_state.phase = RoundState.PHASE_ACTION
 

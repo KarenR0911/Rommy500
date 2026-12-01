@@ -1,17 +1,18 @@
 class_name CommandPlayMelds
 extends Command
 ##
-## Valida y baja todas las combinaciones exigidas por la ronda actual de una sola vez
-## durante la fase de acción (`PHASE_ACTION`).
+## Valida y baja las jugadas de la mano durante la fase de acción (`PHASE_ACTION`).
+## La selección llega sin agrupar: el motor busca cómo repartir las cartas en jugadas
+## válidas (con su orden, joker y As) y `variant_index` elige entre las opciones posibles.
 ##
 ## Al ejecutarse:
-## - Verifica que sea el turno del jugador, esté en `PHASE_ACTION`, no haya bajado
-##   aún en esta ronda (`PlayerState.is_down == false`) y posea las cartas elegidas.
-## - Valida el conjunto contra `RoundState.requirement` (soportando As alto/bajo y
-##   variantes de posición del comodín con `variant_index`).
-## - Extrae las cartas de `PlayerState.hand`, cambia su zona a `CardInstance.ZONE_TABLE`,
-##   crea las instancias `Meld` con `RoundState.next_meld_id()` y las añade a `RoundState.table`.
-## - Marca `PlayerState.is_down = true` y emite `Events.MELDS_PLAYED`.
+## - Verifica turno activo, `PHASE_ACTION`, posesión de las cartas y que haya al menos
+##   una opción en `RulesEngine.meld_options` (primera bajada: cumple el patrón de la
+##   ronda; ya bajado: jugadas sueltas, salvo en Rommy 500 / duelo final).
+## - Quita las cartas de `PlayerState.hand`, las pasa a `CardInstance.ZONE_MELD` y crea
+##   los `Meld` con `RoundState.next_meld_id()` en `RoundState.table`.
+## - Marca `PlayerState.is_down = true` y reporta `Events.MELDS_PLAYED`.
+## - Si la mano queda vacía, cierra el turno con `RulesEngine.close_turn` (gana la ronda).
 ##
 ## Trabaja sobre `MatchState`, `RoundState`, `PlayerState`, `CardInstance`, `Meld` y `MeldValidator`.
 
@@ -46,12 +47,15 @@ func can_execute(state: MatchState) -> bool:
 		return false
 
 	var player := state.player_by_id(player_id)
-	if player == null or player.is_down:
-		result_message = "Ya bajaste tu jugada completa en esta ronda."
+	if player == null:
+		result_message = "El jugador no existe en la partida."
+		return false
+	if player.is_down and rules().is_all_at_once(state):
+		result_message = "En Rommy 500 no se permite bajarse por partes."
 		return false
 
 	if selected_card_ids.is_empty():
-		result_message = "Selecciona las cartas de tu jugada completa para bajarte."
+		result_message = "Selecciona las cartas de tus jugadas para bajarte."
 		return false
 
 	# Resuelve los instance_id a CardInstance reales desde la mano (evita duplicados o cartas ajenas)
@@ -68,12 +72,13 @@ func can_execute(state: MatchState) -> bool:
 		seen_ids[card_id] = true
 		selected_cards.append(card)
 
-	var options: Array[Dictionary] = MeldValidator.get_full_meld_options(
-		selected_cards,
-		round_state.requirement
-	)
+	var options: Array[Dictionary] = rules().meld_options(state, player_id, selected_cards)
 	if options.is_empty():
-		result_message = "Bajada inválida o incompleta: revisa los requisitos de la ronda y reglas de comodines."
+		if player.is_down:
+			result_message = "Las cartas seleccionadas no forman jugadas válidas."
+		else:
+			var pattern_text := rules().requirements.describe(round_state.number, rules().is_final_duel(state))
+			result_message = "Bajada inválida: usa todas las cartas seleccionadas en jugadas válidas que cumplan %s." % pattern_text
 		return false
 
 	var safe_idx := clampi(variant_index, 0, options.size() - 1)
@@ -94,26 +99,26 @@ func execute(state: MatchState) -> bool:
 	var chosen_option: Dictionary = result_data["chosen_option"]
 	var raw_melds: Array = chosen_option.get("melds", [])
 
-	# Extrae las cartas de la mano usando remove_card() y las pasa a zona de mesa
+	# Saca las cartas de la mano y las pasa a la zona de mesa
 	for card_id in selected_card_ids:
 		var removed := player.remove_card(card_id)
 		if removed != null:
 			removed.move_to(CardInstance.ZONE_MELD, player_id)
 
-	# Construye cada Meld puro y lo registra en la mesa única de RoundState
+	# Construye cada Meld y lo registra en la mesa única de RoundState
 	var created_melds: Array[Meld] = []
 	var melds_view: Array[Dictionary] = []
 
 	for meld_spec in raw_melds:
-		var meld_type: StringName = meld_spec.get("type", Meld.TYPE_TRIO)
-		var ace_mode: StringName = meld_spec.get("ace_mode", Meld.ACE_NONE)
+		var meld_kind: StringName = meld_spec["kind"]
+		var ace_mode: StringName = meld_spec["ace_mode"]
 		var ordered_cards: Array[CardInstance] = []
-		ordered_cards.assign(meld_spec.get("cards", []))
+		ordered_cards.assign(meld_spec["cards"])
 
 		var new_meld := Meld.new(
 			round_state.next_meld_id(),
 			player_id,
-			meld_type,
+			meld_kind,
 			ordered_cards,
 			ace_mode
 		)
@@ -125,20 +130,21 @@ func execute(state: MatchState) -> bool:
 	executed = true
 	result_data["melds"] = created_melds
 	result_data["melds_view"] = melds_view
-	result_message = "%s bajó la jugada completa de la ronda." % player.name
+	result_message = "%s bajó sus jugadas." % player.name
 
 	generated_events.append(Events.create(Events.MELDS_PLAYED, {
 		"player_id": player_id,
 		"melds": melds_view,
 		"hand_size": player.hand.size(),
 	}))
+
+	# Sin cartas en la mano no hay descarte: el jugador gana la ronda
+	if player.hand.is_empty():
+		generated_events.append_array(rules().close_turn(state, player_id))
 	return true
 
 
 # --- Helpers internos ---
 
 func _find_in_hand(player: PlayerState, instance_id: StringName) -> CardInstance:
-	for card in player.hand:
-		if card.instance_id == instance_id:
-			return card
-	return null
+	return player.card_by_id(instance_id)

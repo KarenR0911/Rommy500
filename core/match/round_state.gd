@@ -42,6 +42,7 @@ var requirement: Array[StringName] = [] ## Patrón exigido para bajarse en esta 
 var deck: DeckState = null ## Mazo de robo, descarte y quema de esta ronda.
 var table: Array[Meld] = [] ## Todas las combinaciones bajadas sobre la mesa por cualquier jugador.
 var taken_discard_id: StringName = &"" ## Id de la carta que el jugador en turno tomó del descarte ("" si no tomó); impide descartarla en el mismo turno (`CANNOT_DISCARD_TAKEN`).
+var discard_passed_ids: Array[int] = [] ## Ids de quienes rechazaron comprar el descarte en este turno (permiso para quienes juegan después).
 var meld_sequence: int = 0 ## Contador incremental para asignar ids limpios a cada `Meld`.
 
 
@@ -80,6 +81,7 @@ func can_act(player_id: int) -> bool:
 # `MatchState.playable_ids()`) y devuelve su id. Si ninguno puede, la ronda termina y devuelve -1.
 func next_turn(playable_ids: Array[int]) -> int:
 	taken_discard_id = &""
+	discard_passed_ids.clear()
 	var total := turn_order.size()
 	for _step in range(total):
 		turn_index = (turn_index + 1) % total # El módulo vuelve al inicio al llegar al final de `turn_order`.
@@ -90,6 +92,19 @@ func next_turn(playable_ids: Array[int]) -> int:
 	return -1
 
 
+# Ids de los jugadores (que pueden jugar) que están entre el jugador en turno y `player_id`,
+# en orden de turno y sin incluir a ninguno de los dos: son quienes tienen prioridad para
+# comprar el descarte antes que `player_id`.
+func players_between_current_and(player_id: int, playable_ids: Array[int]) -> Array[int]:
+	var between: Array[int] = []
+	var total := turn_order.size()
+	for step in range(1, total):
+		var candidate_id: int = turn_order[posmod(turn_index + step, total)]
+		if candidate_id == player_id:
+			return between
+		if candidate_id in playable_ids:
+			between.append(candidate_id)
+	return between
 # Retorna true si la ronda terminó (el motor pone `PHASE_ROUND_END` al cerrar la ronda)
 func is_over() -> bool:
 	return phase == PHASE_ROUND_END
@@ -173,6 +188,7 @@ func to_dict() -> Dictionary:
 		"table": table_serialized,
 		"taken_discard_id": String(taken_discard_id),
 		"meld_sequence": meld_sequence,
+		"discard_passed_ids": discard_passed_ids.duplicate(),
 	}
 
 
@@ -201,6 +217,8 @@ static func from_dict(data: Dictionary, catalog: CardCatalog) -> RoundState:
 	restored.turn_index = int(data.get("turn_index", 0))
 	restored.taken_discard_id = StringName(data.get("taken_discard_id", ""))
 	restored.meld_sequence = int(data.get("meld_sequence", 0))
+	for passed_id in data.get("discard_passed_ids", []):
+		restored.discard_passed_ids.append(int(passed_id))
 
 	for meld_data in data.get("table", []):
 		if meld_data is Dictionary:
