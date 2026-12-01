@@ -1,0 +1,8 @@
+[gd_scene format=3 uid="uid://cuahtl08dc3nw"]
+
+[ext_resource type="Script" uid="uid://cvgbmmm3llrgs" path="res://meld_view.gd" id="1_sh6tn"]
+
+[node name="MeldView" type="HBoxContainer" unique_id=2087503250]
+offset_right = 40.0
+offset_bottom = 40.0
+script = ExtResource("1_sh6tn")

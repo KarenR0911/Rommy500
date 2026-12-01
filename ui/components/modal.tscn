@@ -1,0 +1,57 @@
+[gd_scene format=3 uid="uid://dvs5vvsmeo6ln"]
+
+[ext_resource type="Script" uid="uid://5ydh5oyc8m84" path="res://Scripts/modal.gd" id="1_6g7tg"]
+
+[node name="Modal" type="Control" unique_id=1451247563]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_6g7tg")
+
+[node name="Background" type="ColorRect" parent="." unique_id=127133379]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0, 0, 0, 0.21568628)
+
+[node name="CenterContainer" type="CenterContainer" parent="." unique_id=1754071767]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="ModalPanel" type="PanelContainer" parent="CenterContainer" unique_id=443798681]
+layout_mode = 2
+
+[node name="ContentContainer" type="VBoxContainer" parent="CenterContainer/ModalPanel" unique_id=650353203]
+layout_mode = 2
+
+[node name="TitleLabel" type="Label" parent="CenterContainer/ModalPanel/ContentContainer" unique_id=426747743]
+layout_mode = 2
+text = "Título del Modal"
+
+[node name="MessageLabel" type="Label" parent="CenterContainer/ModalPanel/ContentContainer" unique_id=1587367715]
+layout_mode = 2
+text = "Este es un mensaje de prueba para el Modal."
+
+[node name="ButtonContainer" type="HBoxContainer" parent="CenterContainer/ModalPanel/ContentContainer" unique_id=92373192]
+layout_mode = 2
+
+[node name="CancelButton" type="Button" parent="CenterContainer/ModalPanel/ContentContainer/ButtonContainer" unique_id=218419568]
+layout_mode = 2
+text = "Cancelar"
+
+[node name="ConfirmButton" type="Button" parent="CenterContainer/ModalPanel/ContentContainer/ButtonContainer" unique_id=165302772]
+layout_mode = 2
+text = "Confirmar"
+
+[connection signal="pressed" from="CenterContainer/ModalPanel/ContentContainer/ButtonContainer/CancelButton" to="." method="_on_cancel_button_pressed"]
+[connection signal="pressed" from="CenterContainer/ModalPanel/ContentContainer/ButtonContainer/ConfirmButton" to="." method="_on_confirm_button_pressed"]

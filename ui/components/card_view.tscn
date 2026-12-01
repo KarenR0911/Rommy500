@@ -1,0 +1,51 @@
+[gd_scene format=3 uid="uid://dflte5efxfevs"]
+
+[ext_resource type="Script" uid="uid://x8wq32yiwb2p" path="res://UI/Components/card_view.gd" id="1_ft5u5"]
+
+[node name="CardView" type="Control" unique_id=1059253354]
+custom_minimum_size = Vector2(120, 170)
+layout_mode = 3
+anchors_preset = 0
+offset_right = 120.0
+offset_bottom = 170.0
+script = ExtResource("1_ft5u5")
+
+[node name="CardBack" type="TextureRect" parent="." unique_id=1654010868]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+expand_mode = 1
+
+[node name="CardFront" type="Control" parent="." unique_id=768099893]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="FrontArt" type="TextureRect" parent="CardFront" unique_id=2128486933]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+expand_mode = 1
+
+[node name="SelectionBorder" type="ColorRect" parent="." unique_id=30244843]
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(1, 1, 1, 0.38431373)

@@ -1,0 +1,20 @@
+1.  show_toast(new_message: String, new_type: String = “info”,
+    new_duration: float = 3.0)
+
+    -   new_message: texto que aparecerá en la notificación.
+    -   new_type: categoría de la notificación. El valor predeterminado
+        es “info”.
+    -   new_duration: tiempo en segundos que permanecerá visible. El
+        valor predeterminado es 3.0 segundos.
+
+   Ejemplos:
+    toast.show_toast(“¡Es tu turno!”)
+    toast.show_toast(“¡Jugada válida!”, “success”, 2.0)
+    toast.show_toast(“Error de conexión”, “error”, 5.0)
+
+2.   hide_toast()
+
+    Oculta manualmente la notificación y detiene el temporizador.
+
+    Ejemplo: 
+     toast.hide_toast()
