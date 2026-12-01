@@ -1,0 +1,11 @@
+1.  Funciones del jugador
+
+	set_player_name(nombre)
+	set_cards(cantidad)
+	set_score(puntuacion)
+	set_turn(es_su_turno)
+Ejemplo:
+
+func _ready() -> void: player_seat.set_player_name(“XXX”)
+player_seat.set_cards(7) player_seat.set_score(125)
+player_seat.set_turn(true)

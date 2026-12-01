@@ -1,0 +1,46 @@
+[gd_scene format=3 uid="uid://chifqooro2c6w"]
+
+[ext_resource type="Script" uid="uid://73cge2fwpv0n" path="res://Scripts/player_seat.gd" id="1_76crx"]
+
+[node name="PlayerSeat" type="Control" unique_id=164280478]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_76crx")
+
+[node name="MarginContainer" type="MarginContainer" parent="." unique_id=272321445]
+layout_mode = 0
+offset_right = 40.0
+offset_bottom = 40.0
+theme_override_constants/margin_left = 8
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_right = 8
+theme_override_constants/margin_bottom = 8
+
+[node name="VBoxContainer" type="VBoxContainer" parent="MarginContainer" unique_id=2030907654]
+layout_mode = 2
+
+[node name="HeaderRow" type="HBoxContainer" parent="MarginContainer/VBoxContainer" unique_id=1835089703]
+layout_mode = 2
+
+[node name="NameLabel" type="Label" parent="MarginContainer/VBoxContainer/HeaderRow" unique_id=633598392]
+layout_mode = 2
+text = "Jugador 1"
+
+[node name="TurnLabel" type="Label" parent="MarginContainer/VBoxContainer/HeaderRow" unique_id=334281110]
+layout_mode = 2
+text = "Tu turno"
+
+[node name="StackRow" type="HBoxContainer" parent="MarginContainer/VBoxContainer" unique_id=1528670476]
+layout_mode = 2
+
+[node name="CardCountLabel" type="Label" parent="MarginContainer/VBoxContainer/StackRow" unique_id=1719265340]
+layout_mode = 2
+text = "Cartas 7"
+
+[node name="ScoreLabel" type="Label" parent="MarginContainer/VBoxContainer/StackRow" unique_id=462792067]
+layout_mode = 2
+text = "125"
