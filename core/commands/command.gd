@@ -7,16 +7,27 @@ extends RefCounted
 ##
 ## Sirve como contrato común para todos los comandos concretos (`CommandTakeDiscard`,
 ## `CommandDrawCard`, `CommandPlayMelds`, `CommandDiscardCard`, etc.).
+## `RulesEngine.apply()` asigna `engine`, llama a `can_execute()` y luego a `execute()`.
 
 var player_id: int = -1
 var executed: bool = false
 var result_message: String = ""
 var result_data: Dictionary = {}
 var generated_events: Array[Dictionary] = []
+## Motor de reglas (lo asigna `RulesEngine.apply()`; usa `rules()` para leerlo).
+var engine: RulesEngine = null
 
 
 func _init(p_player_id: int = -1) -> void:
 	player_id = p_player_id
+
+
+## Motor de reglas del comando. Si se ejecuta fuera de `apply()` (ej. en una prueba)
+## crea uno con el reglamento por defecto.
+func rules() -> RulesEngine:
+	if engine == null:
+		engine = RulesEngine.new()
+	return engine
 
 
 # --- Validación ---

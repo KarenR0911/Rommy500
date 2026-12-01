@@ -79,6 +79,13 @@ func rank_high() -> int:
 	return rank_low()
 
 
+## True si el rango y el palo existen (detecta cartas mal escritas, ej. rango "Z").
+func is_valid() -> bool:
+	if is_joker:
+		return rank == RANK_JOKER and suit == SUIT_JOKER
+	return rank in NATURAL_RANKS and suit in NATURAL_SUITS
+
+
 ## True si el palo es rojo (corazones o diamantes).
 func is_red() -> bool:
 	return suit in [SUIT_HEARTS, SUIT_DIAMONDS]

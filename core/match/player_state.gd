@@ -90,6 +90,12 @@ func has_card(card_id: StringName) -> bool:
 	return _index_of(card_id) != -1
 
 
+# Retorna la carta de la mano con ese id (sin quitarla), o null si no está
+func card_by_id(card_id: StringName) -> CardInstance:
+	var index := _index_of(card_id)
+	return hand[index] if index != -1 else null
+
+
 # Posición de la carta en la mano, o -1 si no está
 func _index_of(card_id: StringName) -> int:
 	for i in range(hand.size()):

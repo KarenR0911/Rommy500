@@ -1,64 +1,290 @@
 class_name RulesEngine
-## RESUMEN: Coordina las validaciones de reglas para las acciones del turno (descartar, 
-## comprar fuera de turno, bajarse, pegar cartas y ganar la ronda).
-
 extends RefCounted
+## core/rules/rules_engine.gd
+## RESUMEN: Punto de entrada de las reglas. apply() le entrega el motor a un Command, deja que
+## se valide (can_execute) y lo ejecuta devolviendo los eventos ocurridos. Además reúne las reglas que
+## comparten los comandos (descartar, bajarse, pegar, comprar el descarte) y el cierre
+## del turno y de la ronda (puntajes, eliminados, fin de partida).
+## No conoce botones, red, animaciones ni temporizadores.
 
-## NOTA DE DEPENDENCIAS FUTURAS (AÚN NO EXISTEN EN EL PROYECTO):
-## - Desde [commands/*.gd] (`draw_from_deck.gd`, `take_discard.gd`, `meld_cards.gd`,
-##   `extend_meld.gd`, `discard_card.gd`, `pass_turn.gd`): llamarán los métodos de validación
-##   de este motor antes o durante la ejecución de cada comando.
-## - Desde [core/match/round_state.gd] / [core/match/match_state.gd]: consultará el estado
-##   de turno, si ya levantó carta del descarte para impedir descartarla en el mismo turno,
-##   y si la ronda es "Rommy 500" (sin bajarse por partes ni descarte final).
+## Cartas de castigo que se roban al comprar el descarte fuera de turno.
+const PURCHASE_PENALTY_DRAWS := 1
 
-## Valida si un jugador puede descartar `card` en su turno actual.
-## En Rommy 500 no se puede descartar en el mismo turno la carta exacta que se acaba de levantar del descarte.
-static func can_discard_card(card: Variant, card_taken_from_discard_this_turn: Variant, is_final_or_round4: bool = false, remaining_hand_after_discard: int = 1) -> Dictionary:
-	if card == null:
-		return {"valid": false, "reason": "No se ha seleccionado ninguna carta para descartar."}
+var config: RulesConfig = null
+var validator: MeldValidator = null
+var requirements: RoundRequirements = null
+var scoring: Scoring = null
 
-	if is_final_or_round4 and remaining_hand_after_discard > 0:
-		return {
-			"valid": false,
-			"reason": "En Rommy 500 no se permite descarte final si no se cierra la mano de golpe."
-		}
 
-	if card_taken_from_discard_this_turn != null and card == card_taken_from_discard_this_turn:
-		return {
-			"valid": false,
-			"reason": "No puedes descartar en este mismo turno la carta que acabas de tomar del descarte."
-		}
+func _init(p_config: RulesConfig = null) -> void:
+	config = p_config if p_config != null else RulesConfig.new()
+	validator = MeldValidator.new(config)
+	requirements = RoundRequirements.new(config, validator)
+	scoring = Scoring.new(config)
 
-	return {"valid": true}
 
-## Valida una compra fuera de turno (pedir descarte a quienes juegan antes y robar 1 carta de castigo del mazo).
-static func can_buy_discard(is_player_turn: bool, permission_granted_by_prior_players: bool, deck_has_cards: bool) -> Dictionary:
-	if is_player_turn:
-		return {"valid": false, "reason": "En tu propio turno tomas normalmente, no necesitas comprar fuera de turno."}
-	if not permission_granted_by_prior_players:
-		return {"valid": false, "reason": "Debes obtener permiso de quienes juegan antes que tú para comprar ese descarte."}
-	if not deck_has_cards:
-		return {"valid": false, "reason": "No hay cartas suficientes en el mazo para tomar la carta de castigo."}
-	return {"valid": true, "penalty_draws": 1, "total_cards_gained": 2}
+# ----------------------------------------------------------------------------
+# Aplicar comandos
+# ----------------------------------------------------------------------------
 
-## Valida si un jugador puede bajarse con un conjunto de jugadas.
-## En Ronda 4 ("Rommy 500") o fase final de 2 jugadores, debe bajarse todo de una vez (sin bajarse por partes).
-static func can_meld_initial(round_number: int, melds_cards_list: Array, is_final_duel: bool = false, already_melded_this_round: bool = false) -> Dictionary:
-	var is_r4 := RoundRequirements.is_all_at_once_round(round_number, is_final_duel)
-	if is_r4 and already_melded_this_round:
-		return {"valid": false, "reason": "En Rommy 500 no se permite bajarse por partes."}
+# Aplica un comando: comprueba que haya partida y ronda, deja que el comando se valide
+# (`can_execute`) y lo ejecuta. Devuelve sus eventos o, si no es válido, solo COMMAND_REJECTED
+# (el estado no cambia; el servicio decide a quién se le avisa).
+# `command` no lleva tipo a propósito: así RulesEngine no depende de Command y se evita
+# una dependencia circular (Command guarda un RulesEngine) que Godot no logra resolver.
+func apply(state: MatchState, command) -> Array[Dictionary]:
+	if command == null:
+		return _rejected(-1, ValidationResult.NO_COMMAND, "No hay comando.")
+	command.engine = self
+	command.executed = false
+	command.generated_events.clear()
+	if state == null or state.current_round == null:
+		return _rejected(command.player_id, ValidationResult.NO_ROUND, "No hay una ronda en curso.")
+	if state.is_over():
+		return _rejected(command.player_id, ValidationResult.MATCH_OVER, "La partida terminó.")
+	if not command.can_execute(state) or not command.execute(state):
+		var message : String = command.result_message if not command.result_message.is_empty() else "Acción no permitida."
+		return _rejected(command.player_id, &"", message)
+	var events: Array[Dictionary] = []
+	events.assign(command.generated_events)
+	return events
 
-	var req_res := RoundRequirements.validate_melds_for_round(round_number, melds_cards_list, is_final_duel)
-	if not req_res.get("valid", false):
-		return req_res
 
-	return {"valid": true, "must_close_all_at_once": is_r4}
+func _rejected(player_id: int, code: StringName, message: String) -> Array[Dictionary]:
+	var events: Array[Dictionary] = []
+	events.append(Events.create(Events.COMMAND_REJECTED, {
+		"player_id": player_id,
+		"code": String(code),
+		"message": message,
+	}))
+	return events
 
-## Valida si un jugador puede pegar cartas a un grupo ya bajado en la mesa.
-static func can_extend_existing_meld(existing_cards: Array, extra_cards: Array, append_to_end: bool = true) -> Dictionary:
-	return MeldValidator.can_extend_meld(existing_cards, extra_cards, append_to_end)
 
-## Verifica si el jugador ganó la ronda al quedarse sin cartas.
-static func check_round_win(hand_cards: Array) -> bool:
-	return hand_cards.is_empty()
+# ----------------------------------------------------------------------------
+# Consultas de la ronda
+# ----------------------------------------------------------------------------
+
+# Duelo final: quedan exactamente 2 jugadores en competencia (se juega como Rommy 500)
+func is_final_duel(state: MatchState) -> bool:
+	return state.active_players().size() == 2
+
+
+# True si en esta ronda todo se baja de una vez (ronda 4 o duelo final)
+func is_all_at_once(state: MatchState) -> bool:
+	if state.current_round == null:
+		return false
+	return config.is_all_at_once(state.current_round.number, is_final_duel(state))
+
+
+# True si el mazo no tiene cartas y el descarte no alcanza para reciclarse
+func is_deck_exhausted(state: MatchState) -> bool:
+	if state.current_round == null or state.current_round.deck == null:
+		return true
+	var deck: DeckState = state.current_round.deck
+	return deck.is_empty() and deck.discard_count() <= 1
+
+
+# True si el jugador ganó la ronda al quedarse sin cartas
+func check_round_win(player: PlayerState) -> bool:
+	return player.hand.is_empty()
+
+
+# ----------------------------------------------------------------------------
+# Reglas de las acciones (las usan los comandos en validate())
+# ----------------------------------------------------------------------------
+
+# Descartar `card_id`: debe estar en la mano, no puede ser la carta tomada del descarte en
+# este turno y, en Rommy 500 / duelo final, solo se descarta si con eso la mano queda vacía.
+func can_discard_card(state: MatchState, player_id: int, card_id: StringName) -> ValidationResult:
+	var player := state.player_by_id(player_id)
+	if player == null or state.current_round == null:
+		return ValidationResult.fail(ValidationResult.PLAYER_NOT_FOUND, "Jugador o ronda no encontrados.")
+	if not player.has_card(card_id):
+		return ValidationResult.fail(ValidationResult.CARD_NOT_IN_HAND, "No tienes esa carta en la mano.")
+	if state.current_round.taken_discard_id == card_id:
+		return ValidationResult.fail(ValidationResult.DISCARD_TAKEN_CARD, "No puedes descartar en este mismo turno la carta que acabas de tomar del descarte.")
+	if is_all_at_once(state) and player.hand.size() > 1:
+		return ValidationResult.fail(ValidationResult.MUST_CLOSE_HAND, "En Rommy 500 no se permite descartar si no se cierra la mano de golpe.")
+	return ValidationResult.success()
+
+
+# Compra del descarte fuera de turno (regla opcional): hace falta que el permiso de quienes
+# juegan antes ya esté concedido y que haya cartas para la de castigo.
+func can_buy_discard(state: MatchState, player_id: int, permission_granted: bool) -> ValidationResult:
+	if not config.allow_discard_purchase:
+		return ValidationResult.fail(ValidationResult.PURCHASE_NOT_ALLOWED, "La compra del descarte está desactivada en este reglamento.")
+	if state.current_round == null:
+		return ValidationResult.fail(ValidationResult.NO_ROUND, "No hay una ronda en curso.")
+	if state.current_round.current_player_id() == player_id:
+		return ValidationResult.fail(ValidationResult.PURCHASE_NOT_ALLOWED, "En tu propio turno tomas normalmente, no necesitas comprar.")
+	var deck := state.current_round.deck
+	if deck.peek_discard() == null:
+		return ValidationResult.fail(ValidationResult.NOTHING_TO_TAKE, "No hay carta en el descarte.")
+	if not permission_granted:
+		return ValidationResult.fail(ValidationResult.PURCHASE_NOT_ALLOWED, "Debes obtener permiso de quienes juegan antes que tú.")
+	if is_deck_exhausted(state):
+		return ValidationResult.fail(ValidationResult.DECK_EMPTY, "No hay cartas suficientes en el mazo para la carta de castigo.")
+	return ValidationResult.success()
+
+
+# Bajar jugadas. `groups` es una lista de grupos de CardInstance (ya sacados de la mano).
+# - Primera bajada: deben cumplir el patrón de la ronda (RoundRequirements).
+# - Ya bajado (jugadas sueltas): cada grupo debe ser válido; en Rommy 500 / duelo final
+#   no se permite bajarse por partes.
+func can_meld(state: MatchState, player_id: int, groups: Array) -> ValidationResult:
+	var player := state.player_by_id(player_id)
+	if player == null or state.current_round == null:
+		return ValidationResult.fail(ValidationResult.PLAYER_NOT_FOUND, "Jugador o ronda no encontrados.")
+	if groups.is_empty():
+		return ValidationResult.fail(ValidationResult.EMPTY, "No hay jugadas para bajar.")
+
+	var in_hand := _cards_in_hand(player, groups)
+	if not in_hand.ok:
+		return in_hand
+
+	if player.is_down:
+		if is_all_at_once(state):
+			return ValidationResult.fail(ValidationResult.ALREADY_DOWN, "En Rommy 500 no se permite bajarse por partes.")
+		for group in groups:
+			var typed_group: Array[CardInstance] = []
+			typed_group.assign(group)
+			var result := validator.validate(typed_group)
+			if not result.ok:
+				return result
+		return ValidationResult.success()
+
+	return requirements.check_initial_meld(state.current_round.number, groups, is_final_duel(state))
+
+
+# Pegar cartas a una jugada de la mesa: el jugador ya debe haberse bajado y el grupo
+# resultante debe seguir siendo válido. Si es válido, quien ejecuta aplica
+# `meld.replace_cards(validator.combined_cards(...), result.ace_mode)` y mueve las cartas.
+func can_extend(
+	state: MatchState,
+	player_id: int,
+	meld_id: StringName,
+	extra_cards: Array[CardInstance],
+	append_to_end: bool = true
+) -> ValidationResult:
+	var player := state.player_by_id(player_id)
+	if player == null or state.current_round == null:
+		return ValidationResult.fail(ValidationResult.PLAYER_NOT_FOUND, "Jugador o ronda no encontrados.")
+	if not player.is_down:
+		return ValidationResult.fail(ValidationResult.MUST_BE_DOWN, "Antes de bajarte no puedes pegar cartas a la mesa.")
+	var meld := state.current_round.meld_by_id(meld_id)
+	if meld == null:
+		return ValidationResult.fail(ValidationResult.MELD_NOT_FOUND, "Esa jugada no existe en la mesa.")
+	var in_hand := _cards_in_hand(player, [extra_cards])
+	if not in_hand.ok:
+		return in_hand
+	return validator.can_extend(meld, extra_cards, append_to_end)
+
+
+# Comprueba que todas las cartas de los grupos estén en la mano y no se repitan
+func _cards_in_hand(player: PlayerState, groups: Array) -> ValidationResult:
+	var seen: Dictionary = {}
+	for group in groups:
+		if not (group is Array):
+			return ValidationResult.fail(ValidationResult.NOT_A_MELD, "Formato de jugada inválido.")
+		for card in group:
+			if not (card is CardInstance) or not player.has_card(card.instance_id):
+				return ValidationResult.fail(ValidationResult.CARD_NOT_IN_HAND, "Una de las cartas no está en tu mano.")
+			if seen.has(card.instance_id):
+				return ValidationResult.fail(ValidationResult.DUPLICATE_CARD, "La misma carta aparece dos veces.")
+			seen[card.instance_id] = true
+	return ValidationResult.success()
+
+
+# Opciones para bajar `cards` (selección sin agrupar): cada una reparte TODAS las cartas en
+# jugadas válidas ya ordenadas y cumple `can_meld` (patrón de la ronda). Cada opción:
+# {"melds": [{"kind", "cards", "ace_mode"}]}. Vacío si no hay ninguna.
+func meld_options(state: MatchState, player_id: int, cards: Array[CardInstance]) -> Array[Dictionary]:
+	var options: Array[Dictionary] = []
+	for grouping in validator.groupings(cards):
+		var groups: Array = []
+		for meld_spec in grouping:
+			groups.append(meld_spec["cards"])
+		if can_meld(state, player_id, groups).ok:
+			options.append({"melds": grouping})
+	return options
+
+
+# True si todos los que juegan antes que el comprador (entre el jugador en turno y él) ya
+# rechazaron el descarte con CommandPassTurn; así se concede el permiso de compra.
+func has_purchase_permission(state: MatchState, buyer_id: int) -> bool:
+	var current_round := state.current_round
+	if current_round == null:
+		return false
+	for earlier_id in current_round.players_between_current_and(buyer_id, state.playable_ids()):
+		if not current_round.discard_passed_ids.has(earlier_id):
+			return false
+	return true
+
+
+# ----------------------------------------------------------------------------
+# Cierre de turno y de ronda (los llaman los comandos al terminar execute())
+# ----------------------------------------------------------------------------
+
+# Cierra el turno: si el jugador se quedó sin cartas gana la ronda; si no, pasa al siguiente
+func close_turn(state: MatchState, player_id: int) -> Array[Dictionary]:
+	var player := state.player_by_id(player_id)
+	if player != null and check_round_win(player):
+		return end_round(state, player_id)
+	return end_turn(state)
+
+
+# Pasa el turno al siguiente jugador que pueda jugar. Si nadie puede, la ronda termina.
+func end_turn(state: MatchState) -> Array[Dictionary]:
+	var current_round := state.current_round
+	var next_id := current_round.next_turn(state.playable_ids())
+	if next_id == -1:
+		return end_round(state, -1)
+	var events: Array[Dictionary] = []
+	events.append(Events.create(Events.TURN_CHANGED, {
+		"player_id": next_id,
+		"phase": String(current_round.phase),
+	}))
+	return events
+
+
+# Termina la ronda: suma puntos, elimina a quienes llegan a 500 y, si queda un solo jugador
+# (o ninguno), termina la partida. winner_id = -1 si nadie cerró (ej. se agotó el mazo).
+func end_round(state: MatchState, winner_id: int) -> Array[Dictionary]:
+	var events: Array[Dictionary] = []
+	var current_round := state.current_round
+	if current_round == null:
+		return events
+
+	current_round.phase = RoundState.PHASE_ROUND_END
+	var results := scoring.apply_round_end(state, winner_id)
+	var status := scoring.evaluate_match_status(state)
+
+	events.append(Events.create(Events.ROUND_ENDED, {
+		"round": current_round.number,
+		"winner_id": winner_id,
+		"results": results,
+		"eliminated_ids": status["eliminated_ids"],
+		"is_final_duel": status["is_final_duel"],
+	}))
+
+	if status["match_finished"]:
+		state.finish(int(status["winner_id"]))
+		events.append(Events.create(Events.MATCH_ENDED, {"winner_id": state.winner_id}))
+	return events
+
+
+# Empieza la ronda siguiente (la ronda actual debe haber terminado y la partida seguir).
+# Devuelve ROUND_STARTED y TURN_CHANGED, o una lista vacía si no se puede empezar.
+func start_next_round(state: MatchState, factory: MatchFactory) -> Array[Dictionary]:
+	var events: Array[Dictionary] = []
+	if state.is_over() or state.current_round == null or not state.current_round.is_over():
+		return events
+	var next_round := factory.start_round(state, state.current_round.number + 1)
+	if next_round == null:
+		return events
+	events.append(Events.create(Events.ROUND_STARTED, {"round": next_round.to_view()}))
+	events.append(Events.create(Events.TURN_CHANGED, {
+		"player_id": next_round.current_player_id(),
+		"phase": String(next_round.phase),
+	}))
+	return events

@@ -31,13 +31,14 @@ const KIND_RUN := &"RUN" # Seguidilla: cartas consecutivas del mismo palo.
 const ACE_NONE := &"NONE" # No aplica (tríos y seguidillas sin As).
 const ACE_LOW := &"LOW" # El As cuenta como 1 (A-2-3-4).
 const ACE_HIGH := &"HIGH" # El As cuenta como 14 (J-Q-K-A).
+const ACE_BOTH := &"BOTH" # Seguidilla completa con As al inicio (1) y al final (14).
 
 
 var id: StringName = &"" ## Identificador único de la jugada en la mesa (ej. "r1-m01").
 var owner_id: int = 0 ## ID del jugador que la bajó.
 var kind: StringName = KIND_TRIO ## Tipo de jugada (`KIND_TRIO` o `KIND_RUN`), igual que `ValidationResult.kind`.
 var cards: Array[CardInstance] = [] ## Cartas de la jugada, en el orden en que se muestran en la mesa.
-var ace_mode: StringName = ACE_NONE ## Cómo se interpretó el As (`ACE_LOW`, `ACE_HIGH` o `ACE_NONE`).
+var ace_mode: StringName = ACE_NONE ## Cómo se interpretó el As (`ACE_LOW`, `ACE_HIGH`, `ACE_BOTH` o `ACE_NONE`); lo calcula `MeldValidator` (ver `ValidationResult.ace_mode`).
 
 
 func _init(

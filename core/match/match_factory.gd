@@ -16,7 +16,7 @@ extends RefCounted
 ##   - Usa `RulesConfig` (tamaño de mano, jugadores y patrón de ronda) y
 ##     `DeckFactory` (arma y baraja el mazo con semilla).
 ##   - Llamada por `LocalMatchService`/servidor para empezar la partida, y por
-##     `RulesEngine.apply()` (comando START_ROUND) para empezar cada ronda siguiente.
+##     `RulesEngine.start_next_round()` para empezar cada ronda siguiente.
 ##   - No emite eventos: quien la llama crea `Events.ROUND_STARTED` con
 ##     `state.current_round.to_view()` como datos.
 ## ============================================================================
@@ -114,7 +114,8 @@ func start_round(state: MatchState, number: int) -> RoundState:
 	for p in seated:
 		turn_order.append(p.id)
 
-	var new_round := RoundState.new(number, config.requirement_for_round(number), turn_order, deck)
+	var is_final_duel := competing.size() == 2 # Duelo final: se juega siempre como Rommy 500
+	var new_round := RoundState.new(number, config.requirement_for_round(number, is_final_duel), turn_order, deck)
 	state.current_round = new_round
 	state.status = MatchState.STATUS_PLAYING
 	return new_round
