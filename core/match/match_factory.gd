@@ -29,6 +29,7 @@ extends RefCounted
 # ----------------------------------------------------------------------------
 
 const ROUND_SEED_STRIDE: int = 1009 # Salto entre semillas de rondas consecutivas (número primo para evitar patrones).
+const ROLE_DRAW_MAX_ATTEMPTS: int = 20 # Vueltas máximas del sorteo de roles cuando hay empates por puntaje.
 
 
 var config: RulesConfig = null ## Reglamento: tamaño de mano, límites de jugadores y patrón de bajada por ronda.
@@ -81,6 +82,7 @@ func create_match(
 			push_error("MatchFactory: id de jugador repetido (%d)." % player.id)
 			return null
 
+	_draw_roles(state)
 	if start_round(state, 1) == null:
 		return null
 	return state
@@ -101,21 +103,45 @@ func start_round(state: MatchState, number: int) -> RoundState:
 		push_error("MatchFactory: el mazo no tiene cartas suficientes para repartir.")
 		return null
 
+	# Roles: la primera ronda usa el Mano del sorteo; en las siguientes el rol pasa al
+	# siguiente jugador en competencia en sentido antihorario (el orden de los turnos).
+	# El Mano juega primero (queda a la derecha del Porra, que es quien reparte).
+	var mano_id := state.mano_id
+	if state.current_round != null or not _is_in(competing, mano_id):
+		mano_id = _next_mano_id(state, competing)
+
 	for p in state.players:
 		p.reset_for_new_round()
 
-	var seated := _rotate(competing, number)
+	var seated := _rotate_from(competing, mano_id)
+	var porra_id := _left_of(seated, mano_id)
 	_deal(deck, seated)
 	if deck.open_discard() == null:
 		push_error("MatchFactory: no se pudo abrir el descarte inicial.")
 		return null
 
+	# Si la carta que se voltea es un joker, se la queda el jugador con el primer turno.
+	var kept_joker: CardInstance = null
+	var top_card := deck.peek_discard()
+	if top_card != null and top_card.is_joker():
+		kept_joker = deck.take_discard()
+		seated[0].add_card(kept_joker)
+
 	var turn_order: Array[int] = []
 	for p in seated:
 		turn_order.append(p.id)
 
-	var is_final_duel := competing.size() == 2 # Duelo final: se juega siempre como Rommy 500
+	# Solo es duelo final si una partida mayor quedó reducida a 2 jugadores.
+	# Una partida creada con 2 jugadores comienza en la ronda 1 con su patrón normal.
+	var is_final_duel := competing.size() == 2 and state.players.size() > 2
 	var new_round := RoundState.new(number, config.requirement_for_round(number, is_final_duel), turn_order, deck)
+	if kept_joker != null:
+		# El joker hace de carta robada: arranca directo en la fase de acción (debe descartar
+		# una carta, pero no puede ser ese mismo joker).
+		new_round.phase = RoundState.PHASE_ACTION
+		new_round.taken_discard_id = kept_joker.instance_id
+	state.mano_id = mano_id
+	state.porra_id = porra_id
 	state.current_round = new_round
 	state.status = MatchState.STATUS_PLAYING
 	return new_round
@@ -133,11 +159,78 @@ func _deal(deck: DeckState, seated: Array[PlayerState]) -> void:
 			p.add_card(deck.draw())
 
 
-# Rota el orden de asientos para que cada ronda empiece un jugador distinto:
-# la ronda 1 empieza el primero, la 2 el segundo, etc. (vuelve al primero al dar la vuelta)
-func _rotate(competing: Array[PlayerState], number: int) -> Array[PlayerState]:
+# Sorteo inicial de roles: cada jugador saca una carta al azar (con la semilla de la partida)
+# y quien saque la de mayor puntaje es el Mano. Los empatados vuelven a sacar entre ellos.
+# El Porra es el jugador a la izquierda del Mano (el que juega justo antes que él).
+func _draw_roles(state: MatchState) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = state.master_seed
+	var contenders: Array[PlayerState] = []
+	contenders.assign(state.players)
+	for _attempt in range(ROLE_DRAW_MAX_ATTEMPTS):
+		var deck := deck_factory.build(config, contenders.size(), rng.randi_range(1, 2147483647))
+		var best_points := -1
+		var tied: Array[PlayerState] = []
+		for p in contenders:
+			var card := deck.draw()
+			if card == null:
+				continue
+			state.role_draw[p.id] = String(card.definition_id())
+			if card.points() > best_points:
+				best_points = card.points()
+				tied.clear()
+				tied.append(p)
+			elif card.points() == best_points:
+				tied.append(p)
+		if tied.is_empty():
+			break
+		contenders = tied
+		if contenders.size() == 1:
+			break
+	# Si tras todos los intentos sigue habiendo empate gana el de menor asiento (determinista)
+	state.mano_id = contenders[0].id
+	state.porra_id = _left_of(state.players, state.mano_id)
+
+
+# Id del jugador a la izquierda de `player_id` en `order` (el anterior en el orden de turnos)
+func _left_of(order: Array[PlayerState], player_id: int) -> int:
+	for i in range(order.size()):
+		if order[i].id == player_id:
+			return order[posmod(i - 1, order.size())].id
+	return -1
+
+
+# True si `player_id` está entre los jugadores de la lista
+func _is_in(players: Array[PlayerState], player_id: int) -> bool:
+	for p in players:
+		if p.id == player_id:
+			return true
+	return false
+
+
+# Mano de la ronda siguiente: el siguiente jugador en competencia después del Mano anterior,
+# recorriendo los asientos en el orden de turnos (sentido antihorario).
+func _next_mano_id(state: MatchState, competing: Array[PlayerState]) -> int:
+	var previous := -1
+	for i in range(state.players.size()):
+		if state.players[i].id == state.mano_id:
+			previous = i
+	if previous == -1:
+		return competing[0].id
+	for step in range(1, state.players.size() + 1):
+		var candidate := state.players[(previous + step) % state.players.size()]
+		if _is_in(competing, candidate.id):
+			return candidate.id
+	return competing[0].id
+
+
+# Orden de turnos de la ronda: empieza el Mano y sigue el orden de asientos
+func _rotate_from(competing: Array[PlayerState], first_id: int) -> Array[PlayerState]:
+	var offset := 0
+	for i in range(competing.size()):
+		if competing[i].id == first_id:
+			offset = i
 	var rotated: Array[PlayerState] = []
-	var offset := (number - 1) % competing.size()
 	for k in range(competing.size()):
 		rotated.append(competing[(offset + k) % competing.size()])
 	return rotated

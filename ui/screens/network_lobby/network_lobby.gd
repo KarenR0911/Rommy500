@@ -37,7 +37,7 @@ func _ready() -> void:
 	logo.texture = SkinManager.skin.logo
 	server_url.text = NetworkManager.DEFAULT_URL
 
-	for count in range(2, 7):
+	for count in range(2, 12):
 		max_players.add_item("%d jugadores" % count, count)
 	max_players.select(0)
 
@@ -99,7 +99,7 @@ func _on_create_room() -> void:
 	var name := room_name.text.strip_edges()
 	if name.is_empty():
 		name = "Sala de %s" % NetworkManager.player_name
-	var count := clampi(int(max_players.get_selected_id()), 2, 6)
+	var count := clampi(int(max_players.get_selected_id()), 2, 11)
 	NetworkManager.create_room(name, count, GameConfig.SKIN, room_password.text)
 	status_label.text = "Creando sala..."
 

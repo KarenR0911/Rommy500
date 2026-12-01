@@ -41,6 +41,9 @@ var current_round: RoundState = null ## Estado de la ronda actualmente en curso 
 var status: StringName = STATUS_WAITING ## Estado macro de la partida (`WAITING`, `PLAYING`, `FINISHED`).
 var winner_id: int = -1 ## ID del jugador ganador definitivo de la partida (-1 si aún no termina).
 var created_at: int = 0 ## Timestamp de creación de la partida (segundos desde epoch, UTC).
+var mano_id: int = -1 ## Rol Mano de la ronda actual: sacó la carta de mayor puntaje al inicio y juega primero (-1 sin definir).
+var porra_id: int = -1 ## Rol Porra de la ronda actual: está a la izquierda del Mano y reparte (-1 sin definir).
+var role_draw: Dictionary = {} ## Sorteo inicial de roles: {id de jugador: id de la carta que sacó}.
 
 
 func _init(
@@ -146,6 +149,9 @@ func to_view(for_player_id: int) -> Dictionary:
 		"winner_id": winner_id,
 		"created_at": created_at,
 		"viewer_id": for_player_id,
+		"mano_id": mano_id,
+		"porra_id": porra_id,
+		"role_draw": role_draw.duplicate(),
 		"players": players_view,
 		"round": current_round.to_view() if current_round != null else {},
 	}
@@ -169,6 +175,9 @@ func to_dict() -> Dictionary:
 		"status": String(status),
 		"winner_id": winner_id,
 		"created_at": created_at,
+		"mano_id": mano_id,
+		"porra_id": porra_id,
+		"role_draw": role_draw.duplicate(),
 		"players": players_serialized,
 		"round": current_round.to_dict() if current_round != null else {},
 	}
@@ -184,6 +193,11 @@ static func from_dict(data: Dictionary, catalog: CardCatalog) -> MatchState:
 	)
 	restored.status = StringName(data.get("status", STATUS_WAITING))
 	restored.winner_id = int(data.get("winner_id", -1))
+	restored.mano_id = int(data.get("mano_id", -1))
+	restored.porra_id = int(data.get("porra_id", -1))
+	var draw_data: Variant = data.get("role_draw", {})
+	if draw_data is Dictionary:
+		restored.role_draw = draw_data.duplicate()
 
 	for p_data in data.get("players", []):
 		if p_data is Dictionary:

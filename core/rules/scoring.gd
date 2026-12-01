@@ -82,7 +82,7 @@ func evaluate_match_status(state: MatchState) -> Dictionary:
 		"active_ids": active_ids,
 		"active_count": active_count,
 		"eliminated_ids": eliminated_ids,
-		"is_final_duel": active_count == 2,
+		"is_final_duel": state.players.size() > 2 and active_count == 2,
 		"match_finished": match_finished,
 		"winner_id": winner_id,
 		"cycle_completed": active_count > 2 and completed_rounds > 0 and completed_rounds % config.cycle_rounds == 0,

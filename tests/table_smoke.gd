@@ -26,12 +26,18 @@ func _run() -> void:
 		return
 
 	var first_player := service.current_player_id()
-	table.call("_on_draw")
-	await process_frame
+	# Si el descarte inicial era un joker, el primer jugador ya lo tiene y arranca en ACTION
+	if service.phase() == RoundState.PHASE_DRAW:
+		table.call("_on_draw")
+		await process_frame
 	_expect(service.phase() == RoundState.PHASE_ACTION, "robar cambia la fase a ACTION")
 	_expect(service.state.player_by_id(first_player).hand.size() == 11, "robar agrega una carta a la mano")
 
-	var card_id: StringName = service.state.player_by_id(first_player).hand[0].instance_id
+	var card_id: StringName = &""
+	for candidate in service.state.player_by_id(first_player).hand:
+		if candidate.instance_id != service.state.current_round.taken_discard_id:
+			card_id = candidate.instance_id
+			break
 	table.hand_view.call("_on_card_clicked", card_id)
 	table.call("_on_discard_card")
 	await process_frame

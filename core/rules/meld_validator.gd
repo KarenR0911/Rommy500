@@ -40,20 +40,17 @@ func validate(cards: Array[CardInstance], expected_kind: StringName = &"") -> Va
 	return ValidationResult.fail(ValidationResult.NOT_A_MELD, "El grupo de cartas no forma ni un trío ni una seguidilla válida.")
 
 
-## Trío: exactamente trio_min_cards..trio_max_cards cartas naturales del mismo
-## valor (el palo no importa), con hasta max_jokers_trio joker y al menos
-## min_naturals naturales. Si joker_must_be_interior, el joker no puede ir en un
-## extremo. En la v1 el tamaño es exacto: 3 cartas.
+## Trío: mínimo trio_min_cards cartas del mismo valor (el palo no importa; sin tope si
+## trio_max_cards es 0), con hasta max_jokers_trio joker y al menos min_naturals
+## naturales. Si joker_must_be_interior, el joker no puede ir en un extremo.
 func validate_trio(cards: Array[CardInstance]) -> ValidationResult:
 	var base := _check_cards(cards)
 	if not base.ok:
 		return base
-	if cards.size() < config.trio_min_cards or cards.size() > config.trio_max_cards:
-		if config.trio_min_cards == config.trio_max_cards:
-			return ValidationResult.fail(ValidationResult.WRONG_SIZE, "Un trío debe tener exactamente %d cartas." % config.trio_min_cards)
+	if cards.size() < config.trio_min_cards or (config.trio_max_cards > 0 and cards.size() > config.trio_max_cards):
 		return ValidationResult.fail(
 			ValidationResult.WRONG_SIZE,
-			"Un trío debe tener entre %d y %d cartas." % [config.trio_min_cards, config.trio_max_cards]
+			_size_message("Un trío", config.trio_min_cards, config.trio_max_cards)
 		)
 
 	var jokers := _joker_slots(cards)
@@ -77,7 +74,7 @@ func validate_trio(cards: Array[CardInstance]) -> ValidationResult:
 	return ValidationResult.success(RulesConfig.KIND_TRIO, jokers, &"NONE")
 
 
-## Seguidilla: exactamente run_min_cards..run_max_cards cartas consecutivas del
+## Seguidilla: mínimo run_min_cards (y máximo run_max_cards) cartas consecutivas del
 ## mismo palo siguiendo config.sequence_ranks. El As solo puede ir al inicio
 ## (bajo) o al final (alto), nunca en medio, dando la vuelta (Q-K-A-2) ni en los
 ## dos extremos a la vez. Los jokers ocupan el lugar de una carta faltante y, si
@@ -87,12 +84,10 @@ func validate_run(cards: Array[CardInstance]) -> ValidationResult:
 	var base := _check_cards(cards)
 	if not base.ok:
 		return base
-	if cards.size() < config.run_min_cards or cards.size() > config.run_max_cards:
-		if config.run_min_cards == config.run_max_cards:
-			return ValidationResult.fail(ValidationResult.WRONG_SIZE, "Una seguidilla debe tener exactamente %d cartas." % config.run_min_cards)
+	if cards.size() < config.run_min_cards or (config.run_max_cards > 0 and cards.size() > config.run_max_cards):
 		return ValidationResult.fail(
 			ValidationResult.WRONG_SIZE,
-			"Una seguidilla debe tener entre %d y %d cartas." % [config.run_min_cards, config.run_max_cards]
+			_size_message("Una seguidilla", config.run_min_cards, config.run_max_cards)
 		)
 
 	var jokers := _joker_slots(cards)
@@ -268,6 +263,36 @@ func _check_cards(cards: Array[CardInstance]) -> ValidationResult:
 	return ValidationResult.success()
 
 
+# Texto del error de tamaño: "Un trío debe tener al menos 3 cartas." / "entre 4 y 14 cartas."
+func _size_message(label: String, min_cards: int, max_cards: int) -> String:
+	if max_cards > 0 and min_cards == max_cards:
+		return "%s debe tener exactamente %d cartas." % [label, min_cards]
+	if max_cards > 0:
+		return "%s debe tener entre %d y %d cartas." % [label, min_cards, max_cards]
+	return "%s debe tener al menos %d cartas." % [label, min_cards]
+
+
+# Descarta rápido los bloques que nunca podrían ser jugada: las naturales deben repetir
+# valor (trío) o palo (seguidilla). Evita validar miles de combinaciones al bajar muchas cartas.
+func _block_plausible(block: Array[CardInstance]) -> bool:
+	var rank: StringName = &""
+	var suit: StringName = &""
+	var same_rank := true
+	var same_suit := true
+	for card in block:
+		if card.is_joker():
+			continue
+		if rank == &"":
+			rank = card.definition.rank
+			suit = card.definition.suit
+			continue
+		if card.definition.rank != rank:
+			same_rank = false
+		if card.definition.suit != suit:
+			same_suit = false
+	return same_rank or same_suit
+
+
 # Índices donde hay un joker
 func _joker_slots(cards: Array[CardInstance]) -> Array[int]:
 	var slots: Array[int] = []
@@ -302,7 +327,7 @@ func _find_run_start(cards: Array[CardInstance], path: Array[StringName]) -> int
 	return -1
 
 
-# Reparte `remaining` en bloques de 3 o 4 cartas; cada bloque debe poder ordenarse como jugada válida
+# Reparte `remaining` en bloques de 3 o más cartas; cada bloque debe poder ordenarse como jugada válida
 func _split(remaining: Array[CardInstance], chosen: Array, results: Array, max_results: int) -> void:
 	if results.size() >= max_results:
 		return
@@ -323,6 +348,8 @@ func _split(remaining: Array[CardInstance], chosen: Array, results: Array, max_r
 				block.append(rest[i])
 			else:
 				others.append(rest[i])
+		if not _block_plausible(block):
+			continue
 		for arrangement in arrangements_for(block):
 			var next_chosen := chosen.duplicate()
 			next_chosen.append(arrangement)

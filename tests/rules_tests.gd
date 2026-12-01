@@ -2,7 +2,9 @@ extends SceneTree
 ## tests/rules_tests.gd
 ## Runner mínimo sin dependencias externas:
 ##   godot --headless -s tests/rules_tests.gd
-## Cubre tamaños exactos, jokers, As, mazos, tríos distintos y compra del descarte.
+## Cubre el reglamento del PDF: tamaños mínimos de tríos y seguidillas, jokers, As,
+## cantidad de mazos, patrones de ronda, pegar cartas, Rommy 500 (se baja toda la mano),
+## roles Mano/Porra, joker inicial en el descarte y compra del descarte.
 
 var _failures: int = 0
 var _config: RulesConfig
@@ -23,7 +25,11 @@ func _initialize() -> void:
 	_test_run_sizes()
 	_test_jokers()
 	_test_aces()
-	_test_round_three_distinct_values()
+	_test_round_requirements()
+	_test_extend_melds()
+	_test_rommy_500_closes_whole_hand()
+	_test_roles()
+	_test_initial_joker()
 	_test_purchase()
 
 	if _failures == 0:
@@ -35,29 +41,48 @@ func _initialize() -> void:
 
 
 func _test_deck_counts() -> void:
-	_expect(_config.deck_count_for(2) == 2, "2 jugadores usan 2 mazos")
-	_expect(_config.deck_count_for(3) == 2, "3 jugadores usan 2 mazos")
-	_expect(_config.deck_count_for(4) == 3, "4 jugadores usan 3 mazos")
-	_expect(_config.deck_count_for(6) == 3, "6 jugadores usan 3 mazos")
+	_expect(_config.deck_count_for(2) == 3, "2 jugadores (duelo final) usan 3 mazos")
+	_expect(_config.deck_count_for(3) == 3, "3 jugadores usan 3 mazos")
+	_expect(_config.deck_count_for(4) == 4, "4 jugadores usan 4 mazos")
+	_expect(_config.deck_count_for(6) == 4, "6 jugadores usan 4 mazos")
+	_expect(_config.deck_count_for(7) == 5, "7 jugadores usan 5 mazos")
+	_expect(_config.deck_count_for(9) == 5, "9 jugadores usan 5 mazos")
+	_expect(_config.deck_count_for(10) == 6, "10 jugadores usan 6 mazos")
+	_expect(_config.deck_count_for(11) == 6, "11 jugadores usan 6 mazos")
 
 
 func _test_trio_sizes() -> void:
-	_expect(_validator.validate_trio(_cards(["C_7", "D_7", "P_7"])).ok, "trío exacto de 3 es válido")
-	_expect(_validator.validate_trio(_cards(["C_7", "D_7", "P_7", "T_7"])).code == ValidationResult.WRONG_SIZE, "trío de 4 es inválido")
+	_expect(_validator.validate_trio(_cards(["C_7", "D_7", "P_7"])).ok, "trío de 3 es válido")
+	_expect(_validator.validate_trio(_cards(["C_7", "D_7", "P_7", "T_7"])).ok, "trío de 4 es válido (el mínimo es 3)")
+	_expect(_validator.validate_trio(_cards(["C_7", "D_7", "P_7", "T_7", "C_7"])).ok, "trío de 5 es válido")
+	_expect(_validator.validate_trio(_cards(["C_7", "D_7"])).code == ValidationResult.WRONG_SIZE, "trío de 2 es inválido")
+	_expect(_validator.validate_trio(_cards(["C_7", "D_8", "P_7"])).code == ValidationResult.MIXED_RANK, "trío con valores distintos es inválido")
 	_expect(_validator.validate_trio(_cards(["C_7", "JOKER", "D_7"])).ok, "trío 2 naturales + joker intercalado es válido")
+	_expect(_validator.validate_trio(_cards(["C_7", "JOKER", "D_7", "P_7"])).ok, "trío de 4 con un joker intercalado es válido")
 	_expect(_validator.validate_trio(_cards(["C_7", "JOKER", "JOKER"])).code == ValidationResult.TOO_MANY_JOKERS, "trío con 2 jokers es inválido")
+	_expect(_validator.validate_trio(_cards(["C_7", "JOKER", "JOKER", "D_7"])).code == ValidationResult.TOO_MANY_JOKERS, "trío de 4 con 2 jokers es inválido")
+	_expect(_validator.validate_trio(_cards(["JOKER", "JOKER", "JOKER"])).code == ValidationResult.TOO_MANY_JOKERS, "trío de puros jokers es inválido")
+	_expect(_validator.validate_trio(_cards(["JOKER", "C_7", "D_7"])).code == ValidationResult.JOKER_NOT_INTERIOR, "joker en el extremo del trío es inválido")
 
 
 func _test_run_sizes() -> void:
-	_expect(_validator.validate_run(_cards(["P_9", "P_10", "P_J", "P_Q"])).ok, "seguidilla exacta de 4 es válida")
+	_expect(_validator.validate_run(_cards(["P_9", "P_10", "P_J", "P_Q"])).ok, "seguidilla de 4 es válida")
 	_expect(_validator.validate_run(_cards(["P_9", "P_10", "P_J"])).code == ValidationResult.WRONG_SIZE, "seguidilla de 3 es inválida")
-	_expect(_validator.validate_run(_cards(["P_9", "P_10", "P_J", "P_Q", "P_K"])).code == ValidationResult.WRONG_SIZE, "seguidilla de 5 es inválida")
+	_expect(_validator.validate_run(_cards(["P_9", "P_10", "P_J", "P_Q", "P_K"])).ok, "seguidilla de 5 es válida (el mínimo es 4)")
+	_expect(_validator.validate_run(_cards(["P_9", "P_10", "P_J", "P_Q", "P_K", "P_A"])).ok, "seguidilla de 6 terminando en As es válida")
 	_expect(_validator.validate_run(_cards(["P_9", "P_10", "JOKER", "P_Q"])).ok, "seguidilla con joker intercalado es válida")
+	_expect(_validator.validate_run(_cards(["P_9", "JOKER", "P_J", "P_Q", "P_K"])).ok, "seguidilla de 5 con joker intercalado es válida")
+	_expect(_validator.validate_run(_cards(["P_4", "JOKER", "P_6", "JOKER", "P_8"])).ok, "seguidilla con dos jokers intercalados es válida")
+	_expect(_validator.validate_run(_cards(["P_9", "P_10", "T_J", "P_Q"])).code == ValidationResult.MIXED_SUIT, "seguidilla con palo mixto es inválida")
+	var too_long := _cards(["P_A", "P_2", "P_3", "P_4", "P_5", "P_6", "P_7", "P_8", "P_9", "P_10", "P_J", "P_Q", "P_K", "P_A", "P_2"])
+	_expect(_validator.validate_run(too_long).code == ValidationResult.WRONG_SIZE, "seguidilla de más de 14 cartas es inválida")
 
 
 func _test_jokers() -> void:
 	_expect(_validator.validate_run(_cards(["JOKER", "P_10", "P_J", "P_Q"])).code == ValidationResult.JOKER_NOT_INTERIOR, "joker en extremo es inválido")
 	_expect(_validator.validate_run(_cards(["P_9", "JOKER", "JOKER", "P_Q"])).code == ValidationResult.TOO_MANY_JOKERS or _validator.validate_run(_cards(["P_9", "JOKER", "JOKER", "P_Q"])).code == ValidationResult.JOKER_NOT_INTERIOR, "dos jokers seguidos son inválidos")
+	_expect(not _validator.validate_run(_cards(["P_J", "P_Q", "P_K", "P_A", "JOKER"])).ok, "joker después del As es inválido")
+	_expect(not _validator.validate_run(_cards(["JOKER", "P_A", "P_2", "P_3"])).ok, "joker antes del As es inválido")
 
 
 func _test_aces() -> void:
@@ -66,26 +91,159 @@ func _test_aces() -> void:
 	_expect(not _validator.validate_run(_cards(["C_Q", "C_K", "C_A", "C_2"])).ok, "Q-K-A-2 no da la vuelta")
 
 
-func _test_round_three_distinct_values() -> void:
-	var distinct_groups: Array = [
-		_cards(["C_7", "D_7", "P_7"]),
-		_cards(["C_8", "D_8", "P_8"]),
-		_cards(["C_9", "D_9", "P_9"]),
-	]
-	_expect(_requirements.check_initial_meld(3, distinct_groups).ok, "R3 con tres tríos distintos es válida")
+func _test_round_requirements() -> void:
+	# Ronda 1: un trío y una seguidilla, mínimo 7 cartas (sin tope).
+	var r1_ok: Array = [_cards(["C_7", "D_7", "P_7"]), _cards(["P_9", "P_10", "P_J", "P_Q"])]
+	_expect(_requirements.check_initial_meld(1, r1_ok).ok, "R1: trío de 3 + seguidilla de 4 (7 cartas) es válida")
+	var r1_long: Array = [_cards(["C_7", "D_7", "P_7", "T_7"]), _cards(["P_9", "P_10", "P_J", "P_Q", "P_K"])]
+	_expect(_requirements.check_initial_meld(1, r1_long).ok, "R1: trío de 4 + seguidilla de 5 (9 cartas) es válida")
+	var r1_two_trios: Array = [_cards(["C_7", "D_7", "P_7"]), _cards(["C_9", "D_9", "P_9"])]
+	_expect(_requirements.check_initial_meld(1, r1_two_trios).code == ValidationResult.REQUIREMENT_NOT_MET, "R1: dos tríos no cumplen el patrón")
 
-	var repeated_groups: Array = [
-		_cards(["C_7", "D_7", "P_7"]),
-		_cards(["C_7", "D_7", "T_7"]),
-		_cards(["C_9", "D_9", "P_9"]),
+	# Ronda 2: dos seguidillas, entre 8 y 14 cartas.
+	var r2_ok: Array = [_cards(["P_9", "P_10", "P_J", "P_Q", "P_K"]), _cards(["C_2", "C_3", "C_4", "C_5"])]
+	_expect(_requirements.check_initial_meld(2, r2_ok).ok, "R2: seguidillas de 5 y 4 (9 cartas) son válidas")
+	var r2_max: Array = [
+		_cards(["P_A", "P_2", "P_3", "P_4", "P_5", "P_6", "P_7"]),
+		_cards(["C_2", "C_3", "C_4", "C_5", "C_6", "C_7", "C_8"]),
 	]
-	var duplicate := _requirements.check_initial_meld(3, repeated_groups)
-	_expect(not duplicate.ok and duplicate.code == ValidationResult.DUPLICATE_TRIO_VALUE, "R3 rechaza valores de trío repetidos")
+	_expect(_requirements.check_initial_meld(2, r2_max).ok, "R2: 14 cartas es el máximo permitido")
+	var r2_over: Array = [
+		_cards(["P_A", "P_2", "P_3", "P_4", "P_5", "P_6", "P_7", "P_8"]),
+		_cards(["C_2", "C_3", "C_4", "C_5", "C_6", "C_7", "C_8"]),
+	]
+	_expect(_requirements.check_initial_meld(2, r2_over).code == ValidationResult.REQUIREMENT_NOT_MET, "R2: 15 cartas supera el máximo de 14")
+
+	# Ronda 3: tres tríos (mínimo 9 cartas). El reglamento NO exige valores distintos.
+	var r3_distinct: Array = [_cards(["C_7", "D_7", "P_7"]), _cards(["C_8", "D_8", "P_8"]), _cards(["C_9", "D_9", "P_9"])]
+	_expect(_requirements.check_initial_meld(3, r3_distinct).ok, "R3: tres tríos distintos son válidos")
+	var r3_repeated: Array = [_cards(["C_7", "D_7", "P_7"]), _cards(["C_7", "D_7", "T_7"]), _cards(["C_9", "D_9", "P_9"])]
+	_expect(_requirements.check_initial_meld(3, r3_repeated).ok, "R3: se permiten tríos del mismo valor")
+	var r3_long: Array = [_cards(["C_7", "D_7", "P_7", "T_7"]), _cards(["C_8", "D_8", "P_8"]), _cards(["C_9", "D_9", "P_9"])]
+	_expect(_requirements.check_initial_meld(3, r3_long).ok, "R3: un trío de 4 cartas es válido (10 cartas)")
+
+	# Ronda 4 (Rommy 500): dos tríos y una seguidilla, mínimo 10 cartas.
+	var r4_ok: Array = [_cards(["C_7", "D_7", "P_7"]), _cards(["C_9", "D_9", "P_9"]), _cards(["T_3", "T_4", "T_5", "T_6"])]
+	_expect(_requirements.check_initial_meld(4, r4_ok).ok, "R4: dos tríos + seguidilla (10 cartas) es válida")
+	var r4_short: Array = [_cards(["C_7", "D_7", "P_7"]), _cards(["C_9", "D_9", "P_9"]), _cards(["T_3", "T_4", "T_5"])]
+	_expect(not _requirements.check_initial_meld(4, r4_short).ok, "R4: con 9 cartas no se puede cerrar")
+
+
+func _test_extend_melds() -> void:
+	var trio := Meld.new(&"m1", 1, Meld.KIND_TRIO, _cards(["C_7", "D_7", "P_7"]), Meld.ACE_NONE)
+	_expect(_validator.can_extend(trio, _cards(["T_7"])).ok, "se puede pegar un 7 a un trío de 7")
+	_expect(not _validator.can_extend(trio, _cards(["T_8"])).ok, "no se puede pegar un 8 a un trío de 7")
+	_expect(not _validator.extension_variants(trio, _cards(["T_7"])).is_empty(), "hay una forma de pegar el 7 al trío")
+
+	var run := Meld.new(&"m2", 1, Meld.KIND_RUN, _cards(["P_9", "P_10", "P_J", "P_Q"]), Meld.ACE_NONE)
+	_expect(_validator.can_extend(run, _cards(["P_K"])).ok, "se puede alargar una seguidilla por el final")
+	_expect(_validator.can_extend(run, _cards(["P_8"]), false).ok, "se puede alargar una seguidilla por el inicio")
+	_expect(not _validator.can_extend(run, _cards(["T_K"])).ok, "no se pega una carta de otro palo a la seguidilla")
+
+	var high := Meld.new(&"m3", 1, Meld.KIND_RUN, _cards(["P_10", "P_J", "P_Q", "P_K"]), Meld.ACE_NONE)
+	_expect(_validator.can_extend(high, _cards(["P_A"])).ok, "se puede cerrar una seguidilla con el As alto")
+	var with_ace := Meld.new(&"m4", 1, Meld.KIND_RUN, _cards(["P_10", "P_J", "P_Q", "P_K", "P_A"]), Meld.ACE_HIGH)
+	_expect(not _validator.can_extend(with_ace, _cards(["P_2"])).ok, "no se pega el 2 después del As (K-A-2 no enlaza)")
+
+
+func _test_rommy_500_closes_whole_hand() -> void:
+	var service := LocalMatchService.new(_config)
+	var state := service.new_match(2, ["Uno", "Dos"], 777)
+	_expect(state != null, "se crea una partida de 2 jugadores para probar Rommy 500")
+	if state == null:
+		return
+	var engine := service.engine
+	_expect(state.current_round.number == 1, "una partida de 2 jugadores empieza en la ronda 1")
+	_expect(
+		engine.requirements.describe(state.current_round.number, engine.is_final_duel(state)) == "trío + seguidilla",
+		"R1 en partida de 2 jugadores exige trío + seguidilla"
+	)
+	state.current_round.number = 4
+	_expect(not engine.is_final_duel(state), "una partida creada con 2 jugadores no empieza como duelo final")
+	_expect(engine.is_all_at_once(state), "en la ronda 4 se juega como Rommy 500")
+
+	var player := state.player_by_id(service.current_player_id())
+	player.hand.clear()
+	var hand := _cards(["C_7", "D_7", "P_7", "C_9", "D_9", "P_9", "T_3", "T_4", "T_5", "T_6", "T_7"])
+	for card in hand:
+		player.add_card(card)
+
+	var trio_a: Array = [hand[0], hand[1], hand[2]]
+	var trio_b: Array = [hand[3], hand[4], hand[5]]
+	var run_short: Array = [hand[6], hand[7], hand[8], hand[9]]
+	var run_full: Array = [hand[6], hand[7], hand[8], hand[9], hand[10]]
+
+	var partial := engine.can_meld(state, player.id, [trio_a, trio_b, run_short])
+	_expect(not partial.ok and partial.code == ValidationResult.MUST_CLOSE_HAND, "Rommy 500: no se puede bajar solo una parte de la mano")
+	var full := engine.can_meld(state, player.id, [trio_a, trio_b, run_full])
+	_expect(full.ok, "Rommy 500: bajar toda la mano (11 cartas) cumple el patrón")
+	_expect(engine.can_discard_card(state, player.id, hand[10].instance_id).ok, "Rommy 500: en un turno normal se puede descartar")
+
+	state.current_round.phase = RoundState.PHASE_ACTION
+	var ids: Array[StringName] = []
+	for card in hand:
+		ids.append(card.instance_id)
+	var events := service.play_melds(player.id, ids)
+	var round_closed := false
+	for event in events:
+		if StringName(str(event.get("type", ""))) == Events.ROUND_ENDED:
+			round_closed = true
+	_expect(player.hand.is_empty() and round_closed, "Rommy 500: bajar toda la mano cierra la ronda sin descarte final")
+
+
+func _test_roles() -> void:
+	var names: Array = ["A", "B", "C", "D"]
+	var service := LocalMatchService.new(_config)
+	var state := service.new_match(4, names, 4242)
+	_expect(state != null, "se crea una partida de 4 jugadores para probar los roles")
+	if state == null:
+		return
+	var order: Array[int] = state.current_round.turn_order
+	_expect(state.mano_id != -1 and state.porra_id != -1, "el sorteo define Mano y Porra")
+	_expect(state.mano_id != state.porra_id, "Mano y Porra son jugadores distintos")
+	_expect(state.role_draw.size() == 4, "cada jugador sacó una carta en el sorteo")
+	_expect(order[0] == state.mano_id, "el Mano juega primero")
+	_expect(order[order.size() - 1] == state.porra_id, "el Porra queda a la izquierda del Mano (juega justo antes)")
+
+	var other := LocalMatchService.new(_config)
+	var same := other.new_match(4, names, 4242)
+	_expect(same != null and same.mano_id == state.mano_id, "la misma semilla da el mismo Mano")
+
+	var previous_mano := state.mano_id
+	var previous_index := _seat_index(state, previous_mano)
+	state.current_round.phase = RoundState.PHASE_ROUND_END
+	service.start_next_round()
+	var expected_mano := state.players[(previous_index + 1) % state.players.size()].id
+	_expect(state.mano_id == expected_mano, "al cambiar de ronda el Mano pasa al siguiente jugador (antihorario)")
+	_expect(state.current_round.turn_order[0] == state.mano_id, "en la ronda siguiente el nuevo Mano juega primero")
+	_expect(state.porra_id == previous_mano, "el Porra de la ronda siguiente es el Mano anterior")
+
+
+func _test_initial_joker() -> void:
+	for test_seed in range(1, 400):
+		var service := LocalMatchService.new(_config)
+		var state := service.new_match(3, ["A", "B", "C"], test_seed)
+		if state == null or state.current_round.phase != RoundState.PHASE_ACTION:
+			continue
+		var first := state.player_by_id(state.current_round.current_player_id())
+		var held := first.card_by_id(state.current_round.taken_discard_id)
+		_expect(held != null and held.is_joker(), "si el descarte inicial es joker, se lo queda el primer jugador")
+		_expect(first.id == state.mano_id and first.hand.size() == 11, "el primer jugador (Mano) tiene 11 cartas con el joker")
+		_expect(state.current_round.deck.discard_count() == 0, "el descarte queda vacío al llevarse el joker")
+		_expect(not service.engine.can_discard_card(state, first.id, held.instance_id).ok, "no puede descartar de inmediato ese joker")
+		return
+	print("AVISO: ninguna de las semillas probadas abre con joker; prueba del joker inicial omitida.")
 
 
 func _test_purchase() -> void:
-	var service := LocalMatchService.new(_config)
-	var state := service.new_match(2, ["Uno", "Dos"], 12345)
+	var service: LocalMatchService = null
+	var state: MatchState = null
+	# Se busca una semilla cuyo descarte inicial no sea un joker (ese caso se lo queda el primer jugador)
+	for test_seed in range(12345, 12400):
+		service = LocalMatchService.new(_config)
+		state = service.new_match(2, ["Uno", "Dos"], test_seed)
+		if state != null and state.current_round.deck.peek_discard() != null:
+			break
 	_expect(state != null, "se crea una partida local de 2 jugadores")
 	if state == null:
 		return
@@ -103,6 +261,13 @@ func _test_purchase() -> void:
 	_expect(state.player_by_id(buyer_id).hand.size() == before_hand + 2, "la compra entrega descarte + castigo")
 	_expect(state.current_round.deck.discard_count() == before_discard_count - 1, "la compra retira la carta visible del descarte")
 	_expect(state.player_by_id(buyer_id).has_card(StringName(before_discard)), "la carta comprada entra en la mano del comprador")
+
+
+func _seat_index(state: MatchState, player_id: int) -> int:
+	for i in range(state.players.size()):
+		if state.players[i].id == player_id:
+			return i
+	return -1
 
 
 func _cards(ids: Array) -> Array[CardInstance]:

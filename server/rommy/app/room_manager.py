@@ -3,7 +3,7 @@
 Ubicación: server/rommy/app/room_manager.py
 Basado en la entrega original de ID-0019 (Jose Flores).
 Cambios estrictamente necesarios aplicados:
-- JUGADORES_MINIMOS corregido de 4 a 2 (estándar 2-6 jugadores).
+- JUGADORES_MINIMOS corregido de 4 a 2 (el reglamento admite hasta 11 jugadores).
 - Llaves JSON oficiales: 'room_code', 'name', 'max_players', 'password' (opcional), 'skin'.
 - Contraseña hasheada/verificada con auth.py (Argon2id) devolviendo WRONG_PASSWORD.
 - Saneamiento rechaza nombres vacíos tras limpiar HTML.
@@ -35,7 +35,7 @@ from rommy.net.errors import (
 LONGITUD_NOMBRE = 20
 LONGITUD_CODIGO_SALA = 6
 JUGADORES_MINIMOS = 2
-JUGADORES_MAXIMOS = 6
+JUGADORES_MAXIMOS = 11
 
 
 class RoomManager:

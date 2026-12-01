@@ -7,8 +7,9 @@ extends Command
 ##   cuando todos los que juegan antes que un comprador lo rechazan, ese comprador
 ##   obtiene el permiso de `CommandBuyDiscard`.
 ## - `REASON_YIELD_TURN`: el jugador en turno cede el turno sin descartar. Solo se
-##   permite después de robar (`PHASE_ACTION`) y en Rommy 500 / duelo final, donde no
-##   se puede descartar si no se cierra la mano.
+##   permite después de robar (`PHASE_ACTION`), en Rommy 500 / duelo final y solo si
+##   `RulesConfig.all_at_once_allows_discard` es false (por defecto en Rommy 500 se
+##   descarta normalmente, así que ceder el turno no se usa).
 ##
 ## Al ejecutarse reporta `Events.DISCARD_PASSED` o, al ceder el turno, los eventos de
 ## `RulesEngine.end_turn` (`Events.TURN_CHANGED`, o el fin de ronda si nadie puede jugar).
@@ -61,8 +62,8 @@ func can_execute(state: MatchState) -> bool:
 	if round_state.phase != RoundState.PHASE_ACTION:
 		result_message = "Primero debes robar una carta."
 		return false
-	if not rules().is_all_at_once(state):
-		result_message = "Solo puedes ceder el turno en Rommy 500; en las demás rondas debes descartar."
+	if not rules().is_all_at_once(state) or rules().config.all_at_once_allows_discard:
+		result_message = "Para terminar tu turno debes descartar una carta."
 		return false
 
 	return true

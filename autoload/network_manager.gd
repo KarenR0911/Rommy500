@@ -117,7 +117,7 @@ func is_open() -> bool:
 func create_room(room_name: String, max_players: int, skin: String = "wheel", password: String = "") -> void:
 	var payload := {
 		"name": room_name,
-		"max_players": clampi(max_players, 2, 6),
+		"max_players": clampi(max_players, 2, 11),
 		"skin": skin,
 	}
 	if not password.is_empty():

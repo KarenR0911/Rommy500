@@ -31,10 +31,15 @@ func _run() -> void:
 			_expect(service.state.players.size() == count, "%d jugadores: hay %d asientos" % [count, count])
 			var hands_ok := true
 			for player in service.state.players:
-				if player.hand.size() != 10:
+				var expected_cards := 10
+				# Si el descarte inicial era un joker, el primer jugador se lo queda (11 cartas)
+				if player.id == service.current_player_id() and service.phase() == RoundState.PHASE_ACTION:
+					expected_cards = 11
+				if player.hand.size() != expected_cards:
 					hands_ok = false
-			_expect(hands_ok, "%d jugadores: todos reciben 10 cartas" % count)
-			_expect(service.engine.is_final_duel(service.state) == (count == 2), "%d jugadores: duelo final correcto" % count)
+			_expect(hands_ok, "%d jugadores: todos reciben 10 cartas (11 si el primero se lleva el joker)" % count)
+			_expect(service.state.mano_id != -1 and service.state.porra_id != -1, "%d jugadores: hay Mano y Porra" % count)
+			_expect(service.engine.is_final_duel(service.state) == false, "%d jugadores: partida nueva no empieza en duelo" % count)
 
 		root.remove_child(table)
 		table.free()

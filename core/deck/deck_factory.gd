@@ -13,7 +13,7 @@ func _init(p_catalog: CardCatalog = null) -> void:
 
 
 ## Devuelve un DeckState barajado. La cantidad de mazos sale de RulesConfig
-## (2 para 2-3 jugadores, 3 para 4-6). Si rng_seed es 0 se genera una semilla
+## (3 mazos para 3 jugadores, 4 para 4-6, 5 para 7-9 y 6 para 10-11). Si rng_seed es 0 se genera una semilla
 ## aleatoria; queda guardada en DeckState.rng_seed para poder reproducir la partida.
 func build(config: RulesConfig, player_count: int, rng_seed: int = 0) -> DeckState:
 	var used_seed := rng_seed

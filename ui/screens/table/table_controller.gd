@@ -94,9 +94,15 @@ func _refresh_seats(view: Dictionary, current_id: int) -> void:
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		var marker := "▶ " if int(player.get("id", -1)) == current_id else ""
 		var state_text := " (eliminado)" if bool(player.get("eliminated", false)) else ""
-		label.text = "%s%s\n%d cartas · %d pts%s" % [
+		var role_text := ""
+		if int(player.get("id", -1)) == int(view.get("mano_id", -1)):
+			role_text = " [Mano]"
+		elif int(player.get("id", -1)) == int(view.get("porra_id", -1)):
+			role_text = " [Porra]"
+		label.text = "%s%s%s\n%d cartas · %d pts%s" % [
 			marker,
 			str(player.get("name", "?")),
+			role_text,
 			int(player.get("hand_size", 0)),
 			int(player.get("score", 0)),
 			state_text,

@@ -66,7 +66,9 @@ func _rejected(player_id: int, code: StringName, message: String) -> Array[Dicti
 
 # Duelo final: quedan exactamente 2 jugadores en competencia (se juega como Rommy 500)
 func is_final_duel(state: MatchState) -> bool:
-	return state.active_players().size() == 2
+	# Una partida creada con 2 jugadores debe jugar las rondas normales 1 a 4.
+	# El modo duelo solo comienza cuando una partida con más jugadores queda reducida a 2.
+	return state.players.size() > 2 and state.active_players().size() == 2
 
 
 # True si en esta ronda todo se baja de una vez (ronda 4 o duelo final)
@@ -93,8 +95,9 @@ func check_round_win(player: PlayerState) -> bool:
 # Reglas de las acciones (las usan los comandos en validate())
 # ----------------------------------------------------------------------------
 
-# Descartar `card_id`: debe estar en la mano, no puede ser la carta tomada del descarte en
-# este turno y, en Rommy 500 / duelo final, solo se descarta si con eso la mano queda vacía.
+# Descartar `card_id`: debe estar en la mano y no puede ser la carta tomada del descarte en
+# este turno. En Rommy 500 / duelo final el descarte normal está permitido (el que cierra
+# no descarta: baja toda la mano); solo se prohíbe si config.all_at_once_allows_discard es false.
 func can_discard_card(state: MatchState, player_id: int, card_id: StringName) -> ValidationResult:
 	var player := state.player_by_id(player_id)
 	if player == null or state.current_round == null:
@@ -103,7 +106,7 @@ func can_discard_card(state: MatchState, player_id: int, card_id: StringName) ->
 		return ValidationResult.fail(ValidationResult.CARD_NOT_IN_HAND, "No tienes esa carta en la mano.")
 	if state.current_round.taken_discard_id == card_id:
 		return ValidationResult.fail(ValidationResult.DISCARD_TAKEN_CARD, "No puedes descartar en este mismo turno la carta que acabas de tomar del descarte.")
-	if is_all_at_once(state) and player.hand.size() > 1:
+	if is_all_at_once(state) and not config.all_at_once_allows_discard and player.hand.size() > 1:
 		return ValidationResult.fail(ValidationResult.MUST_CLOSE_HAND, "En Rommy 500 no se permite descartar si no se cierra la mano de golpe.")
 	return ValidationResult.success()
 
@@ -141,6 +144,17 @@ func can_meld(state: MatchState, player_id: int, groups: Array) -> ValidationRes
 	var in_hand := _cards_in_hand(player, groups)
 	if not in_hand.ok:
 		return in_hand
+
+	# Rommy 500 / duelo final: se baja TODA la mano de una vez, sin descarte final.
+	if is_all_at_once(state) and not player.is_down:
+		var total_cards := 0
+		for group in groups:
+			total_cards += group.size()
+		if total_cards != player.hand.size():
+			return ValidationResult.fail(
+				ValidationResult.MUST_CLOSE_HAND,
+				"En Rommy 500 debes bajar todas las cartas de tu mano de una sola vez, sin descarte final."
+			)
 
 	if player.is_down:
 		if is_all_at_once(state):

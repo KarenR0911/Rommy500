@@ -2,7 +2,7 @@ class_name CardInstance
 extends RefCounted
 ## core/cards/card_instance.gd
 ## Una carta FÍSICA dentro de la partida: guarda en qué zona está y de quién es.
-## Con 2 o 3 mazos hay varios "C_A" iguales en definición pero con distinto
+## Con varios mazos hay varios "C_A" iguales en definición pero con distinto
 ## instance_id; el motor siempre mueve y valida por instance_id.
 ## Apunta a una CardDefinition compartida (Flyweight). Dato puro.
 

@@ -11,7 +11,7 @@ Servidor autoritativo en Python (FastAPI + WebSockets + asyncio) que integra el 
 - `rommy/net/ws_server.py`: Endpoint `/ws`, latidos `PING`/`PONG` cada 20 s (`{"t": ...}`), modo LAN (`ws://`) y soporte opcional TLS (`wss://`).
 - `rommy/app/player_session.py`: `session_token`, `WELCOME`, reconexión `AUTH` (gracia 120 s) e idempotencia por `last_seq`.
 - `rommy/app/game_room.py`: Sala aislada en RAM, asientos, `host`, `ready`, broadcasts y punto de acople para `RulesEngine`.
-- `rommy/app/room_manager.py`: Creación (código de 6 caracteres), saneamiento HTML (≤ 20 caracteres), capacidad 2–6 jugadores, unión, listado y limpieza de salas vacías.
+- `rommy/app/room_manager.py`: Creación (código de 6 caracteres), saneamiento HTML (≤ 20 caracteres), capacidad 2–11 jugadores, unión, listado y limpieza de salas vacías.
 - `rommy/app/match_service.py`: Orquestador completo del Lobby (`HELLO`, `AUTH`, `LIST_ROOMS`, `CREATE_ROOM`, `JOIN_ROOM`, `LEAVE_ROOM`, `SET_READY`, `START_MATCH`, `REQUEST_SNAPSHOT`).
 - `rommy/app/view_factory.py`: Proyección anti-cheat `ViewFactory.project(state, player_id)` + `STATE_PATCH` / `STATE_SNAPSHOT`.
 - `rommy/persistence/repository.py`: Repositorio en memoria para salas activas.
