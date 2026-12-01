@@ -1,0 +1,38 @@
+[gd_scene format=3 uid="uid://3vve2rlvy2sd"]
+
+[ext_resource type="Script" uid="uid://bop23vfjonjg6" path="res://Scripts/toast.gd" id="1_765pn"]
+
+[node name="Toast" type="Control" unique_id=1829971669]
+custom_minimum_size = Vector2(250, 60)
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_765pn")
+
+[node name="ToastPanel" type="PanelContainer" parent="." unique_id=1919605512]
+layout_mode = 0
+offset_right = 350.0
+offset_bottom = 70.0
+
+[node name="ContentContainer" type="HBoxContainer" parent="ToastPanel" unique_id=263550981]
+layout_mode = 2
+
+[node name="Icon" type="TextureRect" parent="ToastPanel/ContentContainer" unique_id=1403536924]
+layout_mode = 2
+
+[node name="MessageLabel" type="Label" parent="ToastPanel/ContentContainer" unique_id=1930939163]
+custom_minimum_size = Vector2(210, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Mensaje de Notificacion"
+vertical_alignment = 1
+autowrap_mode = 2
+
+[node name="ToastTimer" type="Timer" parent="." unique_id=2138650452]
+wait_time = 3.0
+one_shot = true
+
+[connection signal="timeout" from="ToastTimer" to="." method="_on_toast_timer_timeout"]
