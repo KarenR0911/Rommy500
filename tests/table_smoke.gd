@@ -30,7 +30,17 @@ func _run() -> void:
 	if service.phase() == RoundState.PHASE_DRAW:
 		table.call("_on_draw")
 		await process_frame
-	_expect(service.phase() == RoundState.PHASE_ACTION, "robar cambia la fase a ACTION")
+		# Robar del mazo abre la compra: se avisa a los demás uno por uno y todos rechazan
+		_expect(service.phase() == RoundState.PHASE_PURCHASE, "robar del mazo abre la ventana de compra")
+		_expect(table._purchase_modal.visible, "se muestra el aviso de compra")
+		var asked: Array[int] = []
+		while service.phase() == RoundState.PHASE_PURCHASE and asked.size() < 10:
+			asked.append(service.purchase_player_id())
+			table.call("_on_pass_purchase")
+			await process_frame
+		_expect(asked.size() == 3 and not asked.has(first_player), "se avisa uno por uno a los 3 jugadores restantes")
+		_expect(not table._purchase_modal.visible, "el aviso se oculta al cerrar la compra")
+	_expect(service.phase() == RoundState.PHASE_ACTION, "tras la compra el jugador en turno sigue en ACTION")
 	_expect(service.state.player_by_id(first_player).hand.size() == 11, "robar agrega una carta a la mano")
 
 	var card_id: StringName = &""

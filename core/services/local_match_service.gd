@@ -53,6 +53,21 @@ func phase() -> StringName:
 	return state.current_round.phase if state != null and state.current_round != null else &""
 
 
+## Jugador al que se le está preguntando si compra el descarte (-1 si no hay ventana de compra).
+func purchase_player_id() -> int:
+	return state.current_round.purchase_current_id() if state != null and state.current_round != null else -1
+
+
+func purchase_player_name() -> String:
+	var player := state.player_by_id(purchase_player_id()) if state != null else null
+	return player.name if player != null else ""
+
+
+## True si el jugador en turno robó del mazo y se está ofreciendo el descarte a los demás.
+func purchase_pending() -> bool:
+	return purchase_player_id() != -1
+
+
 func round_over() -> bool:
 	return state != null and state.current_round != null and state.current_round.is_over()
 

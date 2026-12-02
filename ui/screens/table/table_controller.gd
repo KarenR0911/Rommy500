@@ -4,6 +4,7 @@ extends Control
 ## la mesa, los marcadores y ejecuta comandos contra LocalMatchService.
 
 const MELD_VIEW_SCENE := preload("res://ui/components/meld_view.tscn")
+const MODAL_SCENE := preload("res://ui/components/modal.tscn")
 
 @onready var bg: TextureRect = %Bg
 @onready var round_label: Label = %RoundLabel
@@ -12,7 +13,6 @@ const MELD_VIEW_SCENE := preload("res://ui/components/meld_view.tscn")
 @onready var discard_button: Button = %DiscardButton
 @onready var draw_button: Button = %DrawButton
 @onready var take_button: Button = %TakeButton
-@onready var buy_button: Button = %BuyButton
 @onready var seats_bar: HBoxContainer = %SeatsBar
 @onready var table_melds: HBoxContainer = %TableMelds
 @onready var message_label: Label = %MessageLabel
@@ -28,6 +28,9 @@ var service: LocalMatchService = null
 var _selected_meld_id: StringName = &""
 var _meld_views: Dictionary = {}
 var _last_message: String = ""
+## Aviso de compra: se le muestra al jugador al que le toca decidir si compra el descarte.
+var _purchase_modal = null # Instancia de ui/components/modal.tscn (sin tipo: Modal no declara class_name)
+var _purchase_prompt_for: int = -1
 
 
 func _ready() -> void:
@@ -43,7 +46,6 @@ func _ready() -> void:
 
 	draw_button.pressed.connect(_on_draw)
 	take_button.pressed.connect(_on_take_discard)
-	buy_button.pressed.connect(_on_buy_discard)
 	discard_button.pressed.connect(_on_take_discard)
 	play_button.pressed.connect(_on_play_melds)
 	extend_button.pressed.connect(_on_extend_meld)
@@ -53,6 +55,13 @@ func _ready() -> void:
 	menu_button.pressed.connect(_on_back_to_menu)
 	hand_view.selection_changed.connect(func(_ids): _refresh_buttons())
 
+	# CONNECT_DEFERRED: el Modal se oculta justo después de emitir la señal; así, si al
+	# responder se le pregunta al siguiente jugador, su aviso no queda oculto por el anterior.
+	_purchase_modal = MODAL_SCENE.instantiate()
+	add_child(_purchase_modal)
+	_purchase_modal.confirmed.connect(_on_buy_discard, CONNECT_DEFERRED)
+	_purchase_modal.cancelled.connect(_on_pass_purchase, CONNECT_DEFERRED)
+
 	refresh()
 
 
@@ -60,7 +69,8 @@ func refresh() -> void:
 	if service == null or service.state == null:
 		return
 
-	var viewer_id := service.current_player_id()
+	# Durante la ventana de compra mira (y decide) el jugador al que se le pregunta; si no, el jugador en turno
+	var viewer_id := service.purchase_player_id() if service.purchase_pending() else service.current_player_id()
 	var view := service.view(viewer_id)
 	var round_data: Dictionary = view.get("round", {})
 	var current_id := int(round_data.get("current_player_id", -1))
@@ -71,6 +81,8 @@ func refresh() -> void:
 
 	round_label.text = "RONDA %d" % round_number
 	turn_label.text = "TURNO: %s" % current_name
+	if service.purchase_pending():
+		turn_label.text += " · COMPRA: %s" % service.purchase_player_name()
 	deck_label.text = "MAZO: %d" % int(round_data.get("draw_count", 0))
 	var top_discard: Dictionary = round_data.get("top_discard", {})
 	discard_button.text = "DESCARTE: %s" % (str(top_discard.get("short_label", "—")) if not top_discard.is_empty() else "—")
@@ -79,6 +91,7 @@ func refresh() -> void:
 	_refresh_table(view, current_id)
 	_refresh_hand(view, viewer_id)
 	_refresh_buttons()
+	_refresh_purchase_prompt(top_discard)
 	_refresh_message()
 
 
@@ -170,7 +183,6 @@ func _refresh_buttons() -> void:
 	draw_button.disabled = not can_draw
 	take_button.disabled = not can_draw
 	discard_button.disabled = not can_draw
-	buy_button.disabled = not (can_draw and service.next_player_id() != -1 and service.can_buy(service.next_player_id()))
 	play_button.disabled = not can_action or selected.is_empty()
 	extend_button.disabled = not can_action or selected.is_empty() or _selected_meld_id == &""
 	discard_card_button.disabled = not can_action or selected.size() != 1
@@ -188,6 +200,8 @@ func _refresh_message() -> void:
 		message_label.text = "Partida terminada. Ganador: %s" % str(winner.get("name", "?"))
 	elif service.round_over():
 		message_label.text = "Ronda terminada. Pulsa SIGUIENTE RONDA."
+	elif service.purchase_pending():
+		message_label.text = "%s robó del mazo. Esperando si %s compra el descarte." % [service.current_player_name(), service.purchase_player_name()]
 	else:
 		message_label.text = "Selecciona cartas y usa los botones. Los tríos son de 3 y las seguidillas de 4."
 
@@ -200,13 +214,44 @@ func _on_take_discard() -> void:
 	_apply_and_refresh(service.take_discard(service.current_player_id()))
 
 
+## Muestra el aviso de compra al jugador al que le toca decidir (una sola vez por jugador).
+func _refresh_purchase_prompt(top_discard: Dictionary) -> void:
+	if _purchase_modal == null:
+		return
+	var asked_id := service.purchase_player_id()
+	if asked_id == -1:
+		_purchase_prompt_for = -1
+		_purchase_modal.hide()
+		return
+	if asked_id == _purchase_prompt_for and _purchase_modal.visible:
+		return
+	_purchase_prompt_for = asked_id
+	var card_label := str(top_discard.get("short_label", "la carta del descarte"))
+	_purchase_modal.open_modal(
+		"¿Comprar el descarte?",
+		"%s, %s robó del mazo.\n¿Quieres comprar %s del descarte?\nSi la compras también recibes 1 carta de castigo del mazo." % [
+			service.purchase_player_name(), service.current_player_name(), card_label],
+		"COMPRAR",
+		"NO COMPRAR"
+	)
+
+
+## Responde "COMPRAR" al aviso: compra el jugador al que se le preguntaba.
 func _on_buy_discard() -> void:
-	var buyer_id := service.next_player_id()
+	var buyer_id := service.purchase_player_id()
 	if buyer_id == -1:
-		_last_message = "No hay otro jugador para comprar el descarte."
+		_last_message = "No hay una compra del descarte abierta."
 		_refresh_message()
 		return
 	_apply_and_refresh(service.buy_discard(buyer_id))
+
+
+## Responde "NO COMPRAR" al aviso: se le pregunta al siguiente jugador en orden de turno.
+func _on_pass_purchase() -> void:
+	var asked_id := service.purchase_player_id()
+	if asked_id == -1:
+		return
+	_apply_and_refresh(service.reject_discard(asked_id))
 
 
 func _on_play_melds() -> void:
@@ -279,7 +324,13 @@ func _handle_events(events: Array) -> void:
 		if event_type == Events.COMMAND_REJECTED:
 			_last_message = str(data.get("message", "Acción no permitida."))
 			break
-		if event_type == Events.ROUND_ENDED:
+		if event_type == Events.CARD_PURCHASED:
+			var buyer := _player_by_id(service.view(), int(data.get("player_id", -1)))
+			_last_message = "%s compró el descarte (+1 carta de castigo). Sigue el turno de %s." % [
+				str(buyer.get("name", "?")), service.current_player_name()]
+		elif event_type == Events.PURCHASE_CLOSED and not bool(data.get("bought", false)):
+			_last_message = "Nadie compró el descarte. Sigue el turno de %s." % service.current_player_name()
+		elif event_type == Events.ROUND_ENDED:
 			_last_message = "Ronda terminada."
 		elif event_type == Events.MATCH_ENDED:
 			_last_message = "Partida terminada."

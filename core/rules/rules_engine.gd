@@ -7,7 +7,7 @@ extends RefCounted
 ## del turno y de la ronda (puntajes, eliminados, fin de partida).
 ## No conoce botones, red, animaciones ni temporizadores.
 
-## Cartas de castigo que se roban al comprar el descarte fuera de turno.
+## Cartas de castigo que se roban al comprar el descarte (tras el robo del mazo del jugador en turno).
 const PURCHASE_PENALTY_DRAWS := 1
 
 var config: RulesConfig = null
@@ -111,8 +111,10 @@ func can_discard_card(state: MatchState, player_id: int, card_id: StringName) ->
 	return ValidationResult.success()
 
 
-# Compra del descarte fuera de turno (regla opcional): hace falta que el permiso de quienes
-# juegan antes ya esté concedido y que haya cartas para la de castigo.
+# Compra del descarte (regla opcional). Solo existe cuando el jugador en turno robó del MAZO
+# (fase PURCHASE): se pregunta a los demás uno por uno, en orden de turno, y `permission_granted`
+# es true solo para a quien se le está preguntando ahora (ver `has_purchase_permission`).
+# Además tiene que haber carta en el descarte y cartas para la de castigo.
 func can_buy_discard(state: MatchState, player_id: int, permission_granted: bool) -> ValidationResult:
 	if not config.allow_discard_purchase:
 		return ValidationResult.fail(ValidationResult.PURCHASE_NOT_ALLOWED, "La compra del descarte está desactivada en este reglamento.")
@@ -120,14 +122,39 @@ func can_buy_discard(state: MatchState, player_id: int, permission_granted: bool
 		return ValidationResult.fail(ValidationResult.NO_ROUND, "No hay una ronda en curso.")
 	if state.current_round.current_player_id() == player_id:
 		return ValidationResult.fail(ValidationResult.PURCHASE_NOT_ALLOWED, "En tu propio turno tomas normalmente, no necesitas comprar.")
+	if state.current_round.phase != RoundState.PHASE_PURCHASE:
+		return ValidationResult.fail(ValidationResult.PURCHASE_NOT_ALLOWED, "La compra solo se ofrece cuando el jugador en turno roba del mazo.")
 	var deck := state.current_round.deck
 	if deck.peek_discard() == null:
 		return ValidationResult.fail(ValidationResult.NOTHING_TO_TAKE, "No hay carta en el descarte.")
 	if not permission_granted:
-		return ValidationResult.fail(ValidationResult.PURCHASE_NOT_ALLOWED, "Debes obtener permiso de quienes juegan antes que tú.")
-	if is_deck_exhausted(state):
+		return ValidationResult.fail(ValidationResult.PURCHASE_NOT_ALLOWED, "Todavía no te toca decidir: se pregunta a los jugadores uno por uno, en orden de turno.")
+	if penalty_cards_available(deck) <= 0:
 		return ValidationResult.fail(ValidationResult.DECK_EMPTY, "No hay cartas suficientes en el mazo para la carta de castigo.")
 	return ValidationResult.success()
+
+
+# Cartas que quedan para el castigo una vez que se retira la carta visible del descarte:
+# las del mazo de robo más las que se podrían reciclar del descarte (el reciclaje deja la
+# carta superior, así que hacen falta al menos 2 cartas restantes en el descarte).
+func penalty_cards_available(deck: DeckState) -> int:
+	if deck == null:
+		return 0
+	return deck.draw_count() + maxi(0, deck.discard_count() - 2)
+
+
+# True si, tras robar del mazo el jugador en turno, se puede abrir la ventana de compra:
+# la compra está activada, hay carta visible en el descarte, alcanza para el castigo y hay
+# al menos otro jugador que pueda decidir.
+func can_open_purchase_window(state: MatchState) -> bool:
+	if not config.allow_discard_purchase or state.current_round == null:
+		return false
+	var deck := state.current_round.deck
+	if deck == null or deck.peek_discard() == null:
+		return false
+	if penalty_cards_available(deck) <= 0:
+		return false
+	return not state.current_round.players_after_current(state.playable_ids()).is_empty()
 
 
 # Bajar jugadas. `groups` es una lista de grupos de CardInstance (ya sacados de la mano).
@@ -223,16 +250,76 @@ func meld_options(state: MatchState, player_id: int, cards: Array[CardInstance])
 	return options
 
 
-# True si todos los que juegan antes que el comprador (entre el jugador en turno y él) ya
-# rechazaron el descarte con CommandPassTurn; así se concede el permiso de compra.
+# True si a `buyer_id` es a quien se le está preguntando ahora si compra el descarte (cabeza
+# de `RoundState.purchase_queue`). Los anteriores en el orden de turno ya rechazaron con
+# CommandPassTurn; los posteriores todavía esperan su aviso.
 func has_purchase_permission(state: MatchState, buyer_id: int) -> bool:
 	var current_round := state.current_round
 	if current_round == null:
 		return false
-	for earlier_id in current_round.players_between_current_and(buyer_id, state.playable_ids()):
-		if not current_round.discard_passed_ids.has(earlier_id):
-			return false
-	return true
+	return current_round.purchase_current_id() == buyer_id
+
+
+# ----------------------------------------------------------------------------
+# Ventana de compra (la abre CommandDrawCard; la avanzan CommandPassTurn y CommandBuyDiscard)
+# ----------------------------------------------------------------------------
+
+# Se llama justo después de que el jugador en turno roba del MAZO. Si se puede comprar, deja la
+# ronda en PHASE_PURCHASE y avisa (PURCHASE_OFFERED) al primer jugador en orden de turno; si no,
+# el jugador en turno sigue directamente en PHASE_ACTION.
+func open_purchase_window(state: MatchState) -> Array[Dictionary]:
+	var events: Array[Dictionary] = []
+	var current_round := state.current_round
+	if current_round == null:
+		return events
+	if not can_open_purchase_window(state):
+		current_round.phase = RoundState.PHASE_ACTION
+		return events
+	current_round.begin_purchase(current_round.players_after_current(state.playable_ids()))
+	events.append(_purchase_offered_event(state))
+	return events
+
+
+# Se llama cuando el jugador al que se le preguntaba rechazó: avisa al siguiente en orden de
+# turno o, si ya no queda nadie, cierra la ventana sin compra.
+func advance_purchase(state: MatchState) -> Array[Dictionary]:
+	var events: Array[Dictionary] = []
+	var current_round := state.current_round
+	if current_round == null:
+		return events
+	current_round.skip_purchase_candidate()
+	if current_round.purchase_queue.is_empty():
+		return close_purchase_window(state, -1)
+	events.append(_purchase_offered_event(state))
+	return events
+
+
+# Cierra la ventana de compra (el jugador en turno pasa a PHASE_ACTION). `buyer_id` = quien
+# compró, o -1 si todos rechazaron.
+func close_purchase_window(state: MatchState, buyer_id: int) -> Array[Dictionary]:
+	var events: Array[Dictionary] = []
+	var current_round := state.current_round
+	if current_round == null:
+		return events
+	current_round.close_purchase()
+	events.append(Events.create(Events.PURCHASE_CLOSED, {
+		"turn_player_id": current_round.current_player_id(),
+		"bought": buyer_id != -1,
+		"buyer_id": buyer_id,
+	}))
+	return events
+
+
+# Aviso para el jugador al que le toca decidir: la carta que se ofrece es la superior del descarte.
+func _purchase_offered_event(state: MatchState) -> Dictionary:
+	var current_round := state.current_round
+	var offered: CardInstance = current_round.deck.peek_discard()
+	return Events.create(Events.PURCHASE_OFFERED, {
+		"player_id": current_round.purchase_current_id(),
+		"turn_player_id": current_round.current_player_id(),
+		"card": offered.to_view() if offered != null else {},
+		"queue": current_round.purchase_queue.duplicate(),
+	})
 
 
 # ----------------------------------------------------------------------------

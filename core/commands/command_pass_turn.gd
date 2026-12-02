@@ -2,16 +2,17 @@ class_name CommandPassTurn
 extends Command
 ##
 ## Dos formas de "pasar":
-## - `REASON_DISCARD_REJECTED`: un jugador (que no está en turno) rechaza comprar el
-##   descarte durante `PHASE_DRAW`. Queda anotado en `RoundState.discard_passed_ids`;
-##   cuando todos los que juegan antes que un comprador lo rechazan, ese comprador
-##   obtiene el permiso de `CommandBuyDiscard`.
+## - `REASON_DISCARD_REJECTED`: el jugador al que se le está preguntando (cabeza de
+##   `RoundState.purchase_queue`, durante `PHASE_PURCHASE`) rechaza comprar el descarte.
+##   Se le avisa entonces al siguiente en orden de turno; si ya no queda nadie, la ventana
+##   se cierra y el jugador en turno sigue su turno (`PHASE_ACTION`).
 ## - `REASON_YIELD_TURN`: el jugador en turno cede el turno sin descartar. Solo se
 ##   permite después de robar (`PHASE_ACTION`), en Rommy 500 / duelo final y solo si
 ##   `RulesConfig.all_at_once_allows_discard` es false (por defecto en Rommy 500 se
 ##   descarta normalmente, así que ceder el turno no se usa).
 ##
-## Al ejecutarse reporta `Events.DISCARD_PASSED` o, al ceder el turno, los eventos de
+## Al ejecutarse reporta `Events.DISCARD_PASSED` (seguido de `Events.PURCHASE_OFFERED` para el
+## siguiente, o de `Events.PURCHASE_CLOSED` si era el último) o, al ceder el turno, los eventos de
 ## `RulesEngine.end_turn` (`Events.TURN_CHANGED`, o el fin de ronda si nadie puede jugar).
 ##
 ## Trabaja sobre `MatchState`, `RoundState` y `PlayerState`.
@@ -41,14 +42,14 @@ func can_execute(state: MatchState) -> bool:
 
 	var round_state := state.current_round
 	if reason == REASON_DISCARD_REJECTED:
-		if round_state.phase != RoundState.PHASE_DRAW:
-			result_message = "La ventana de compra del descarte ya cerró."
+		if round_state.phase != RoundState.PHASE_PURCHASE:
+			result_message = "No hay una compra del descarte abierta."
 			return false
 		if round_state.current_player_id() == player_id:
-			result_message = "Es tu turno; debes robar del mazo o tomar el descarte."
+			result_message = "Es tu turno; el aviso de compra es para los demás jugadores."
 			return false
-		if round_state.discard_passed_ids.has(player_id):
-			result_message = "Ya rechazaste este descarte."
+		if round_state.purchase_current_id() != player_id:
+			result_message = "Todavía no te toca decidir la compra: se pregunta a los jugadores uno por uno, en orden de turno."
 			return false
 		return true
 
@@ -94,5 +95,8 @@ func execute(state: MatchState) -> bool:
 			"player_id": player_id,
 			"reason": String(reason),
 		}))
+		# Pregunta al siguiente en orden de turno o, si era el último, cierra la ventana de compra
+		generated_events.append_array(rules().advance_purchase(state))
+		result_data["next_purchase_player_id"] = round_state.purchase_current_id()
 
 	return true

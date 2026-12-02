@@ -37,8 +37,10 @@ const MELDS_PLAYED := &"MELDS_PLAYED" # Un jugador se bajó (primera bajada o ju
 const MELD_UPDATED := &"MELD_UPDATED" # Una jugada de la mesa cambió (extensión o comodín movido).
 const JOKER_REPLACED := &"JOKER_REPLACED" # Un comodín de la mesa fue reemplazado por su carta natural.
 const JOKER_MOVED := &"JOKER_MOVED" # Un comodín pasó al otro extremo de una seguidilla.
-const CARD_PURCHASED := &"CARD_PURCHASED" # Compra del descarte fuera de turno (+1 carta de castigo del mazo).
-const DISCARD_PASSED := &"DISCARD_PASSED" # Un jugador rechazó comprar el descarte (concede permiso a quienes juegan después).
+const CARD_PURCHASED := &"CARD_PURCHASED" # Alguien compró el descarte tras el robo del jugador en turno (+1 carta de castigo del mazo).
+const DISCARD_PASSED := &"DISCARD_PASSED" # Un jugador rechazó comprar el descarte (se le pregunta al siguiente en orden de turno).
+const PURCHASE_OFFERED := &"PURCHASE_OFFERED" # AVISO: se le pregunta a un jugador si compra el descarte (datos: `player_id`, `card`, `turn_player_id`).
+const PURCHASE_CLOSED := &"PURCHASE_CLOSED" # La ventana de compra terminó (alguien compró o todos rechazaron) y el jugador en turno sigue su turno.
 const CARD_DISCARDED := &"CARD_DISCARDED" # Un jugador descartó (cierra su turno).
 const JOKER_BURNED := &"JOKER_BURNED" # Un comodín salió del juego ("quemar el mono").
 

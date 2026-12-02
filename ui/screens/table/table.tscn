@@ -121,12 +121,6 @@ custom_minimum_size = Vector2(130, 42)
 layout_mode = 2
 text = "TOMAR DESCARTE"
 
-[node name="BuyButton" type="Button" parent="Margin/Layout/ActionBar"]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(150, 42)
-layout_mode = 2
-text = "COMPRAR (SIGUIENTE)"
-
 [node name="PlayButton" type="Button" parent="Margin/Layout/ActionBar"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(110, 42)

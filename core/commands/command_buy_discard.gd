@@ -1,19 +1,22 @@
 class_name CommandBuyDiscard
 extends Command
 ##
-## Resuelve la compra de la carta superior del descarte fuera de turno.
-## El comprador recibe la carta del descarte más 1 carta extra del mazo como
-## castigo, sin alterar el turno del jugador activo.
+## Resuelve la compra de la carta superior del descarte. Solo existe cuando el jugador en
+## turno robó del MAZO (no tomó el descarte): la ronda queda en `PHASE_PURCHASE` y se le
+## pregunta a los demás, uno por uno en orden de turno. Quien compra (el primero que acepta)
+## recibe la carta del descarte más 1 carta extra del mazo como castigo; la ventana se cierra
+## y el jugador en turno continúa su turno (`PHASE_ACTION`).
 ##
 ## Al ejecutarse:
 ## - Verifica que el comprador esté activo, no sea el jugador en turno, que la ronda
-##   siga en `PHASE_DRAW` y que `RulesEngine.can_buy_discard` lo permita (compra
-##   activada y permiso de quienes juegan antes: todos ellos rechazaron el descarte
-##   con `CommandPassTurn`).
+##   esté en `PHASE_PURCHASE` y que `RulesEngine.can_buy_discard` lo permita (compra
+##   activada y que sea a quien se le está preguntando ahora; los anteriores en el orden
+##   ya rechazaron con `CommandPassTurn`).
 ## - Extrae la carta superior del descarte (`DeckState.take_discard`) y una carta de
 ##   castigo del mazo (`DeckState.draw`), y ambas pasan a la mano del comprador.
 ## - Si el robo de castigo recicló el descarte, reporta `Events.DECK_RECYCLED`.
-## - Reporta `Events.CARD_PURCHASED`.
+## - Reporta `Events.CARD_PURCHASED` y cierra la ventana (`Events.PURCHASE_CLOSED`): ningún
+##   otro jugador puede comprar en este turno.
 ##
 ## Trabaja sobre `MatchState`, `RoundState`, `PlayerState`, `DeckState` y `CardInstance`.
 
@@ -31,8 +34,8 @@ func can_execute(state: MatchState) -> bool:
 		return false
 
 	var round_state := state.current_round
-	if round_state.phase != RoundState.PHASE_DRAW:
-		result_message = "La carta del descarte ya no está disponible para compra."
+	if round_state.phase != RoundState.PHASE_PURCHASE:
+		result_message = "La compra del descarte solo se ofrece cuando el jugador en turno roba del mazo."
 		return false
 
 	# El jugador en turno la toma gratis con CommandTakeDiscard; no la compra
@@ -45,7 +48,7 @@ func can_execute(state: MatchState) -> bool:
 		result_message = "No hay carta en el descarte para comprar."
 		return false
 
-	# Reglas de compra: opción activada y permiso de quienes juegan antes que el comprador
+	# Reglas de compra: opción activada y ser a quien se le está preguntando ahora
 	var rules_check := rules().can_buy_discard(state, player_id, rules().has_purchase_permission(state, player_id))
 	if not rules_check.ok:
 		result_message = rules_check.message
@@ -53,8 +56,7 @@ func can_execute(state: MatchState) -> bool:
 
 	# Al quitar 1 carta del descarte para la compra, debe quedar al menos 1 carta
 	# en el mazo (o >1 restantes en el descarte para reciclar) para el castigo
-	var available_for_penalty := deck.draw_count() + maxi(0, deck.discard_count() - 2)
-	if available_for_penalty <= 0:
+	if rules().penalty_cards_available(deck) <= 0:
 		result_message = "No hay cartas en el mazo para cubrir el castigo de compra."
 		return false
 
@@ -94,9 +96,6 @@ func execute(state: MatchState) -> bool:
 	buyer.add_card(discard_card)
 	buyer.add_card(penalty_card)
 
-	# El descarte que queda a la vista es una oferta nueva: se reinician los permisos
-	round_state.discard_passed_ids.clear()
-
 	var discard_view := discard_card.to_view()
 	var penalty_view := penalty_card.to_view()
 	var discard_label: String = discard_view.get("short_label", String(discard_card.instance_id))
@@ -109,6 +108,7 @@ func execute(state: MatchState) -> bool:
 		"penalty_view": penalty_view,
 	}
 	result_message = "¡%s compró %s (+1 carta extra del mazo)!" % [buyer.name, discard_label]
+	result_data["turn_player_id"] = round_state.current_player_id()
 
 	generated_events.append(Events.create(Events.CARD_PURCHASED, {
 		"player_id": player_id,
@@ -117,4 +117,7 @@ func execute(state: MatchState) -> bool:
 		"draw_count": deck.draw_count(),
 		"discard_count": deck.discard_count(),
 	}))
+
+	# Solo se compra una vez por turno: se cierra la ventana y el jugador en turno sigue (PHASE_ACTION)
+	generated_events.append_array(rules().close_purchase_window(state, player_id))
 	return true
