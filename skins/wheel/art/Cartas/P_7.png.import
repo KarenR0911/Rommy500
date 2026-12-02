@@ -3,15 +3,15 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://f4taf8sg63ql"
-path="res://.godot/imported/PK_7.png-83a47c87c36d5d9589b1b132e4d51c2f.ctex"
+path="res://.godot/imported/P_7.png-ce197fa6e1f1e242ccff02be0ac3ffcf.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://skins/wheel/art/Cartas/PK_7.png"
-dest_files=["res://.godot/imported/PK_7.png-83a47c87c36d5d9589b1b132e4d51c2f.ctex"]
+source_file="res://skins/wheel/art/Cartas/P_7.png"
+dest_files=["res://.godot/imported/P_7.png-ce197fa6e1f1e242ccff02be0ac3ffcf.ctex"]
 
 [params]
 

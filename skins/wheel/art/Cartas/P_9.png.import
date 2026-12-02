@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://b0h0bvrcmmikn"
-path="res://.godot/imported/PK_6.png-55e7bac3d3185603d46023a248cfd847.ctex"
+uid="uid://di0064t7138jo"
+path="res://.godot/imported/P_9.png-c2c581eb36c995a3e512a20ef1714a9a.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://skins/wheel/art/Cartas/PK_6.png"
-dest_files=["res://.godot/imported/PK_6.png-55e7bac3d3185603d46023a248cfd847.ctex"]
+source_file="res://skins/wheel/art/Cartas/P_9.png"
+dest_files=["res://.godot/imported/P_9.png-c2c581eb36c995a3e512a20ef1714a9a.ctex"]
 
 [params]
 

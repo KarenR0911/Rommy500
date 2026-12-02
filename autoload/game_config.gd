@@ -1,5 +1,5 @@
 extends Node
-const SKIN := "domain"   # Se realiza la selección de skin por juego
+const SKIN := "wheel"   # Se realiza la selección de skin por juego
 
 # Datos elegidos en la pantalla de configuración local.
 var local_player_count: int = 2

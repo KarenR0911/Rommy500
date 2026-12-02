@@ -68,9 +68,7 @@ func validate_trio(cards: Array[CardInstance]) -> ValidationResult:
 		elif card.definition.rank != rank:
 			return ValidationResult.fail(ValidationResult.MIXED_RANK, "Todas las cartas naturales del trío deben tener el mismo valor.")
 
-	if config.joker_must_be_interior and _has_edge_or_adjacent_joker(cards, jokers):
-		return ValidationResult.fail(ValidationResult.JOKER_NOT_INTERIOR, "El mono debe ir intercalado, no en los extremos del trío.")
-
+	
 	return ValidationResult.success(RulesConfig.KIND_TRIO, jokers, &"NONE")
 
 
@@ -116,21 +114,16 @@ func validate_run(cards: Array[CardInstance]) -> ValidationResult:
 
 	var low_ace := not cards[0].is_joker() and cards[0].definition.rank == &"A" and start == 0
 	var high_ace := not cards[cards.size() - 1].is_joker() and cards[cards.size() - 1].definition.rank == &"A" and start + cards.size() - 1 == path.size() - 1
-	if low_ace and high_ace:
-		return ValidationResult.fail(
-			ValidationResult.NOT_CONSECUTIVE,
-			"El As no puede usarse como bajo y alto al mismo tiempo."
-		)
 
 	var ace_mode := &"NONE"
-	if low_ace:
+	if low_ace and high_ace:
+		ace_mode = &"BOTH"
+	elif low_ace:
 		ace_mode = &"LOW"
 	elif high_ace:
 		ace_mode = &"HIGH"
 
 	return ValidationResult.success(RulesConfig.KIND_RUN, jokers, ace_mode)
-
-
 ## Valor natural del trío (el de su primera carta no joker), o &"" si no hay.
 func trio_rank(cards: Array[CardInstance]) -> StringName:
 	for card in cards:
