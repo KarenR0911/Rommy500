@@ -8,7 +8,10 @@ extends Command
 ## - Extrae la carta superior con `DeckState.draw()` y la agrega a la mano del jugador
 ##   (`PlayerState.add_card` la marca como suya en `ZONE_HAND`).
 ## - Si hubo reciclaje de descarte, reporta `Events.DECK_RECYCLED`.
-## - Cambia la fase a `PHASE_ACTION` y reporta `Events.CARD_DRAWN`.
+## - Reporta `Events.CARD_DRAWN` y llama a `RulesEngine.open_purchase_window`: si se puede
+##   comprar el descarte, la fase pasa a `PHASE_PURCHASE` (se avisa a los demás jugadores, uno
+##   por uno en orden de turno, con `Events.PURCHASE_OFFERED`) y el jugador en turno sigue en
+##   `PHASE_ACTION` cuando esa ventana se cierra; si no se puede comprar, pasa directo a `PHASE_ACTION`.
 ##
 ## Trabaja sobre `MatchState`, `RoundState`, `PlayerState`, `DeckState` y `CardInstance`.
 
@@ -62,7 +65,6 @@ func execute(state: MatchState) -> bool:
 		}))
 
 	player.add_card(card)
-	round_state.phase = RoundState.PHASE_ACTION
 
 	var card_view := card.to_view()
 	var card_label: String = card_view.get("short_label", String(card.instance_id))
@@ -80,4 +82,8 @@ func execute(state: MatchState) -> bool:
 		"card": card_view,
 		"draw_count": deck.draw_count(),
 	}))
+
+	# Robó del mazo (no tomó el descarte): se abre la ventana para que los demás lo compren
+	# y, al cerrarse (o si no aplica), la fase queda en PHASE_ACTION.
+	generated_events.append_array(rules().open_purchase_window(state))
 	return true

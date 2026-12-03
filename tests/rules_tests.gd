@@ -236,31 +236,172 @@ func _test_initial_joker() -> void:
 
 
 func _test_purchase() -> void:
-	var service: LocalMatchService = null
-	var state: MatchState = null
-	# Se busca una semilla cuyo descarte inicial no sea un joker (ese caso se lo queda el primer jugador)
-	for test_seed in range(12345, 12400):
-		service = LocalMatchService.new(_config)
-		state = service.new_match(2, ["Uno", "Dos"], test_seed)
-		if state != null and state.current_round.deck.peek_discard() != null:
-			break
-	_expect(state != null, "se crea una partida local de 2 jugadores")
-	if state == null:
-		return
+	_test_purchase_one_by_one()
+	_test_purchase_all_pass()
+	_test_no_purchase_when_taking_discard()
+	_test_purchase_two_players()
+	_test_purchase_disabled()
 
-	var buyer_id := service.next_player_id()
-	var before_hand := state.player_by_id(buyer_id).hand.size()
-	var before_discard := String(state.current_round.deck.peek_discard().instance_id)
-	var before_discard_count := state.current_round.deck.discard_count()
-	var events := service.buy_discard(buyer_id)
-	var bought := false
+
+# Compra del descarte: solo existe cuando el jugador en turno roba del MAZO; se avisa a los
+# demás uno por uno en orden de turno; el primero que acepta compra (descarte + 1 de castigo)
+# y el jugador en turno sigue su turno.
+func _test_purchase_one_by_one() -> void:
+	var service := _service_in_draw_phase(3)
+	_expect(service != null, "compra: se crea una partida de 3 jugadores lista para robar")
+	if service == null:
+		return
+	var state := service.state
+	var order: Array[int] = state.current_round.turn_order
+	var first: int = state.current_round.current_player_id()
+	var first_index := order.find(first)
+	var second: int = order[(first_index + 1) % order.size()]
+	var third: int = order[(first_index + 2) % order.size()]
+	var offered_card_id: StringName = state.current_round.deck.peek_discard().instance_id
+
+	_expect(_is_rejected(service.buy_discard(second)), "compra: antes de que el jugador en turno robe nadie puede comprar")
+	_expect(_is_rejected(service.reject_discard(second)), "compra: tampoco se puede rechazar antes del robo")
+
+	var draw_events := service.draw(first)
+	_expect(service.phase() == RoundState.PHASE_PURCHASE, "compra: robar del mazo abre la ventana de compra")
+	_expect(service.purchase_player_id() == second, "compra: el aviso va primero al jugador que sigue en orden de turno")
+	_expect(int(_event_data(draw_events, Events.PURCHASE_OFFERED).get("player_id", -1)) == second, "compra: PURCHASE_OFFERED avisa a quien le toca")
+	_expect(state.player_by_id(first).hand.size() == 11, "compra: el jugador en turno ya tiene la carta del mazo")
+
+	var first_card_id: StringName = state.player_by_id(first).hand[0].instance_id
+	_expect(_is_rejected(service.discard(first, first_card_id)), "compra: el jugador en turno no puede descartar mientras se decide la compra")
+	_expect(_is_rejected(service.take_discard(first)), "compra: el jugador en turno ya no puede tomar el descarte")
+	_expect(_is_rejected(service.buy_discard(third)), "compra: el tercero no puede comprar antes de que le toque")
+	_expect(_is_rejected(service.reject_discard(third)), "compra: el tercero no puede rechazar antes de que le toque")
+
+	var pass_events := service.reject_discard(second)
+	_expect(_has_event(pass_events, Events.DISCARD_PASSED), "compra: el segundo rechaza (DISCARD_PASSED)")
+	_expect(int(_event_data(pass_events, Events.PURCHASE_OFFERED).get("player_id", -1)) == third, "compra: tras rechazar, se le avisa al siguiente en orden")
+	_expect(service.phase() == RoundState.PHASE_PURCHASE and service.purchase_player_id() == third, "compra: la ventana sigue abierta para el tercero")
+	_expect(_is_rejected(service.buy_discard(second)), "compra: quien ya rechazó no puede comprar después")
+
+	var hand_before := state.player_by_id(third).hand.size()
+	var draw_before := state.current_round.deck.draw_count()
+	var discard_before := state.current_round.deck.discard_count()
+	var buy_events := service.buy_discard(third)
+	_expect(_has_event(buy_events, Events.CARD_PURCHASED), "compra: el tercero compra (CARD_PURCHASED)")
+	_expect(state.player_by_id(third).hand.size() == hand_before + 2, "compra: el comprador recibe el descarte + 1 de castigo")
+	_expect(state.player_by_id(third).has_card(offered_card_id), "compra: la carta comprada es la que estaba visible en el descarte")
+	_expect(state.current_round.deck.discard_count() == discard_before - 1, "compra: se retira la carta visible del descarte")
+	_expect(state.current_round.deck.draw_count() == draw_before - 1, "compra: la carta de castigo sale del mazo")
+	var closed := _event_data(buy_events, Events.PURCHASE_CLOSED)
+	_expect(bool(closed.get("bought", false)) and int(closed.get("buyer_id", -1)) == third, "compra: PURCHASE_CLOSED indica quién compró")
+	_expect(service.phase() == RoundState.PHASE_ACTION and service.current_player_id() == first, "compra: el jugador en turno continúa su turno")
+	_expect(service.purchase_player_id() == -1, "compra: ya no hay nadie por decidir")
+	_expect(_is_rejected(service.buy_discard(second)), "compra: solo se compra una vez por turno")
+
+	var finish_events := service.discard(first, first_card_id)
+	_expect(not _is_rejected(finish_events), "compra: el jugador en turno puede descartar y terminar su turno")
+	_expect(service.current_player_id() == second and service.phase() == RoundState.PHASE_DRAW, "compra: el turno pasa al siguiente jugador")
+
+
+# Si todos rechazan, nadie compra y el jugador en turno sigue su turno.
+func _test_purchase_all_pass() -> void:
+	var service := _service_in_draw_phase(3)
+	if service == null:
+		_expect(false, "compra (todos rechazan): se crea la partida")
+		return
+	var state := service.state
+	var order: Array[int] = state.current_round.turn_order
+	var first: int = state.current_round.current_player_id()
+	var first_index := order.find(first)
+	var second: int = order[(first_index + 1) % order.size()]
+	var third: int = order[(first_index + 2) % order.size()]
+	var discard_before := state.current_round.deck.discard_count()
+	var second_hand := state.player_by_id(second).hand.size()
+	var third_hand := state.player_by_id(third).hand.size()
+
+	service.draw(first)
+	service.reject_discard(second)
+	var last_events := service.reject_discard(third)
+	var closed := _event_data(last_events, Events.PURCHASE_CLOSED)
+	_expect(_has_event(last_events, Events.PURCHASE_CLOSED) and not bool(closed.get("bought", true)), "compra (todos rechazan): se cierra la ventana sin compra")
+	_expect(service.phase() == RoundState.PHASE_ACTION and service.current_player_id() == first, "compra (todos rechazan): el jugador en turno sigue su turno")
+	_expect(state.current_round.deck.discard_count() == discard_before, "compra (todos rechazan): el descarte no cambia")
+	_expect(state.player_by_id(second).hand.size() == second_hand and state.player_by_id(third).hand.size() == third_hand, "compra (todos rechazan): las manos no cambian")
+	_expect(_is_rejected(service.buy_discard(second)), "compra (todos rechazan): la ventana ya cerró")
+
+
+# Si el jugador en turno toma el descarte (no el mazo), nadie puede comprar.
+func _test_no_purchase_when_taking_discard() -> void:
+	var service := _service_in_draw_phase(3)
+	if service == null:
+		_expect(false, "compra (tomar descarte): se crea la partida")
+		return
+	var state := service.state
+	var order: Array[int] = state.current_round.turn_order
+	var first: int = state.current_round.current_player_id()
+	var second: int = order[(order.find(first) + 1) % order.size()]
+	var events := service.take_discard(first)
+	_expect(not _has_event(events, Events.PURCHASE_OFFERED), "compra (tomar descarte): no se ofrece compra")
+	_expect(service.phase() == RoundState.PHASE_ACTION and service.purchase_player_id() == -1, "compra (tomar descarte): pasa directo a ACTION")
+	_expect(_is_rejected(service.buy_discard(second)), "compra (tomar descarte): nadie puede comprar")
+
+
+func _test_purchase_two_players() -> void:
+	var service := _service_in_draw_phase(2)
+	if service == null:
+		_expect(false, "compra (2 jugadores): se crea la partida")
+		return
+	var state := service.state
+	var order: Array[int] = state.current_round.turn_order
+	var first: int = state.current_round.current_player_id()
+	var second: int = order[(order.find(first) + 1) % order.size()]
+	var before_hand := state.player_by_id(second).hand.size()
+	service.draw(first)
+	_expect(service.purchase_player_id() == second, "compra (2 jugadores): se le avisa al otro jugador")
+	var events := service.buy_discard(second)
+	_expect(_has_event(events, Events.CARD_PURCHASED), "compra (2 jugadores): la compra se ejecuta")
+	_expect(state.player_by_id(second).hand.size() == before_hand + 2, "compra (2 jugadores): entrega descarte + castigo")
+	_expect(service.phase() == RoundState.PHASE_ACTION and service.current_player_id() == first, "compra (2 jugadores): el que robó sigue su turno")
+
+
+func _test_purchase_disabled() -> void:
+	var config := RulesConfig.new()
+	config.allow_discard_purchase = false
+	var service := _service_in_draw_phase(3, config)
+	if service == null:
+		_expect(false, "compra desactivada: se crea la partida")
+		return
+	var events := service.draw(service.current_player_id())
+	_expect(not _has_event(events, Events.PURCHASE_OFFERED) and service.phase() == RoundState.PHASE_ACTION, "compra desactivada: robar del mazo pasa directo a ACTION")
+
+
+# Partida lista para que el primer jugador robe (el descarte inicial no es joker).
+func _service_in_draw_phase(player_count: int, config: RulesConfig = null) -> LocalMatchService:
+	var names: Array = []
+	for i in range(player_count):
+		names.append("J%d" % (i + 1))
+	for test_seed in range(12345, 12445):
+		var service := LocalMatchService.new(config if config != null else _config)
+		var state := service.new_match(player_count, names, test_seed)
+		if state != null and state.current_round.phase == RoundState.PHASE_DRAW and state.current_round.deck.peek_discard() != null:
+			return service
+	return null
+
+
+func _has_event(events: Array, event_type: StringName) -> bool:
 	for event in events:
-		if StringName(str(event.get("type", ""))) == Events.CARD_PURCHASED:
-			bought = true
-	_expect(bought, "la compra del descarte se ejecuta")
-	_expect(state.player_by_id(buyer_id).hand.size() == before_hand + 2, "la compra entrega descarte + castigo")
-	_expect(state.current_round.deck.discard_count() == before_discard_count - 1, "la compra retira la carta visible del descarte")
-	_expect(state.player_by_id(buyer_id).has_card(StringName(before_discard)), "la carta comprada entra en la mano del comprador")
+		if StringName(str(event.get("type", ""))) == event_type:
+			return true
+	return false
+
+
+func _is_rejected(events: Array) -> bool:
+	return _has_event(events, Events.COMMAND_REJECTED)
+
+
+func _event_data(events: Array, event_type: StringName) -> Dictionary:
+	for event in events:
+		if StringName(str(event.get("type", ""))) == event_type:
+			var data: Variant = event.get("data", {})
+			return data if data is Dictionary else {}
+	return {}
 
 
 func _seat_index(state: MatchState, player_id: int) -> int:

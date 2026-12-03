@@ -30,6 +30,7 @@ extends RefCounted
 # ----------------------------------------------------------------------------
 
 const PHASE_DRAW := &"DRAW" # El jugador en turno debe robar (mazo o descarte).
+const PHASE_PURCHASE := &"PURCHASE" # El jugador en turno robó del MAZO: se ofrece la carta del descarte a los demás, uno por uno y en orden de turno. Nadie actúa salvo a quien se le pregunta.
 const PHASE_ACTION := &"ACTION" # El jugador en turno puede bajar, extender, mover comodines o descartar (cierra el turno).
 const PHASE_ROUND_END := &"ROUND_END" # La ronda ha terminado (alguien se quedó sin cartas o se agotó el mazo).
 
@@ -42,7 +43,8 @@ var requirement: Array[StringName] = [] ## Patrón exigido para bajarse en esta 
 var deck: DeckState = null ## Mazo de robo, descarte y quema de esta ronda.
 var table: Array[Meld] = [] ## Todas las combinaciones bajadas sobre la mesa por cualquier jugador.
 var taken_discard_id: StringName = &"" ## Id de la carta que el jugador en turno tomó del descarte ("" si no tomó); impide descartarla en el mismo turno (`CANNOT_DISCARD_TAKEN`).
-var discard_passed_ids: Array[int] = [] ## Ids de quienes rechazaron comprar el descarte en este turno (permiso para quienes juegan después).
+var discard_passed_ids: Array[int] = [] ## Ids de quienes ya rechazaron comprar el descarte en esta ventana de compra (solo informativo; se limpia al cerrarla).
+var purchase_queue: Array[int] = [] ## Ventana de compra: ids de quienes aún deben decidir, en orden de turno. El primero es a quien se le pregunta ahora; vacía fuera de `PHASE_PURCHASE`.
 var meld_sequence: int = 0 ## Contador incremental para asignar ids limpios a cada `Meld`.
 
 
@@ -82,6 +84,7 @@ func can_act(player_id: int) -> bool:
 func next_turn(playable_ids: Array[int]) -> int:
 	taken_discard_id = &""
 	discard_passed_ids.clear()
+	purchase_queue.clear()
 	var total := turn_order.size()
 	for _step in range(total):
 		turn_index = (turn_index + 1) % total # El módulo vuelve al inicio al llegar al final de `turn_order`.
@@ -105,6 +108,58 @@ func players_between_current_and(player_id: int, playable_ids: Array[int]) -> Ar
 		if candidate_id in playable_ids:
 			between.append(candidate_id)
 	return between
+
+
+# Ids de los jugadores (que pueden jugar) que van DESPUÉS del jugador en turno, en orden de
+# turno y sin incluirlo: es el orden en que se les ofrece comprar el descarte cuando el
+# jugador en turno roba del mazo.
+func players_after_current(playable_ids: Array[int]) -> Array[int]:
+	var after: Array[int] = []
+	var total := turn_order.size()
+	for step in range(1, total):
+		var candidate_id: int = turn_order[posmod(turn_index + step, total)]
+		if candidate_id in playable_ids:
+			after.append(candidate_id)
+	return after
+
+
+# ----------------------------------------------------------------------------
+# Metodos de la ventana de compra (solo mutan datos; las reglas las decide RulesEngine)
+# ----------------------------------------------------------------------------
+
+# Jugador a quien se le está preguntando si compra el descarte (-1 si no hay ventana abierta)
+func purchase_current_id() -> int:
+	if phase != PHASE_PURCHASE or purchase_queue.is_empty():
+		return -1
+	return purchase_queue[0]
+
+
+# True si hay una ventana de compra abierta con alguien por decidir
+func is_purchase_open() -> bool:
+	return phase == PHASE_PURCHASE and not purchase_queue.is_empty()
+
+
+# Abre la ventana de compra: `candidates` en orden de turno (el primero decide primero)
+func begin_purchase(candidates: Array[int]) -> void:
+	purchase_queue.assign(candidates)
+	discard_passed_ids.clear()
+	phase = PHASE_PURCHASE
+
+
+# El jugador al que se le preguntaba rechazó: se le quita de la cola (pasa el siguiente)
+func skip_purchase_candidate() -> void:
+	if not purchase_queue.is_empty():
+		purchase_queue.pop_front()
+
+
+# Cierra la ventana (alguien compró o todos rechazaron) y el jugador en turno sigue en `PHASE_ACTION`
+func close_purchase() -> void:
+	purchase_queue.clear()
+	discard_passed_ids.clear()
+	if phase == PHASE_PURCHASE:
+		phase = PHASE_ACTION
+
+
 # Retorna true si la ronda terminó (el motor pone `PHASE_ROUND_END` al cerrar la ronda)
 func is_over() -> bool:
 	return phase == PHASE_ROUND_END
@@ -156,6 +211,8 @@ func to_view() -> Dictionary:
 		"current_player_id": current_player_id(),
 		"requirement": requirement.duplicate(),
 		"taken_discard_id": taken_discard_id,
+		"purchase_player_id": purchase_current_id(),
+		"purchase_queue": purchase_queue.duplicate(),
 		"draw_count": draw_count,
 		"discard_count": discard_count,
 		"top_discard": top_discard,
@@ -189,6 +246,7 @@ func to_dict() -> Dictionary:
 		"taken_discard_id": String(taken_discard_id),
 		"meld_sequence": meld_sequence,
 		"discard_passed_ids": discard_passed_ids.duplicate(),
+		"purchase_queue": purchase_queue.duplicate(),
 	}
 
 
@@ -219,6 +277,8 @@ static func from_dict(data: Dictionary, catalog: CardCatalog) -> RoundState:
 	restored.meld_sequence = int(data.get("meld_sequence", 0))
 	for passed_id in data.get("discard_passed_ids", []):
 		restored.discard_passed_ids.append(int(passed_id))
+	for queued_id in data.get("purchase_queue", []):
+		restored.purchase_queue.append(int(queued_id))
 
 	for meld_data in data.get("table", []):
 		if meld_data is Dictionary:
